@@ -622,6 +622,11 @@ class MailViewModel(
                     "The mail server refused that address or password. Check both and try again."
                 msg.contains("pinning failure", ignoreCase = true) ->
                     "The mail server's security certificate does not match the expected Sentinel Mail anchors. Nothing was sent. This needs attention before mail can be trusted."
+                e is javax.net.ssl.SSLException ||
+                    e.cause is javax.net.ssl.SSLException ||
+                    msg.contains("SSL", ignoreCase = true) ||
+                    msg.contains("handshake", ignoreCase = true) ->
+                    "The secure connection to the mail server could not be established. Check the server address and try again."
                 e is java.net.UnknownHostException ->
                     "The mail server could not be reached (no connection, or the server name did not resolve)."
                 e is java.net.SocketTimeoutException ->

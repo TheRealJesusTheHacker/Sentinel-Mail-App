@@ -121,10 +121,10 @@ fun rememberHapticTick(): () -> Unit = remember { {} }
 fun rememberPrimaryHaptic(): () -> Unit = remember { {} }
 
 @Composable
-fun appVersionName(): String = "1.0.0"
+fun appVersionName(): String = "1.0.1"
 
 @Composable
-fun appVersionCode(): Int = 1
+fun appVersionCode(): Int = 2
 
 @Composable
 fun rememberMailViewModel(): MailViewModel {

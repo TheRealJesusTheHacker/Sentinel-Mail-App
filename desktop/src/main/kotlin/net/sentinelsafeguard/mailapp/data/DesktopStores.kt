@@ -156,11 +156,39 @@ private class EncryptedFileBackend(
         return SecretKeySpec(Base64.getDecoder().decode(keyFile.readText().trim()), "AES")
     }
 
-    private fun protect(plain: ByteArray): ByteArray =
-        if (useDpapi) WinDpapi.protect(plain) else plain
+    @Volatile
+    private var dpapiBroken: Boolean = false
+
+    private fun protect(plain: ByteArray): ByteArray {
+        if (!useDpapi || dpapiBroken) return plain
+        return try {
+            WinDpapi.protect(plain)
+        } catch (t: Throwable) {
+            // Desktop 1.0.1 F3: a LinkageError / any DPAPI failure in
+            // the save path must never kill the process. Fall back
+            // honestly to the labeled file backend and say so.
+            dpapiBroken = true
+            DesktopKv.noteOsKeyStorageInactive()
+            System.err.println(
+                "Sentinel Mail: Windows secure storage could not be used " +
+                    "(${t.javaClass.simpleName}); falling back to the encrypted file store.",
+            )
+            plain
+        }
+    }
 
     private fun unprotect(data: ByteArray): ByteArray =
-        if (useDpapi) WinDpapi.unprotect(data) else data
+        if (useDpapi && !dpapiBroken) {
+            try {
+                WinDpapi.unprotect(data)
+            } catch (t: Throwable) {
+                // Data written without DPAPI (or DPAPI now failing)
+                // must still load; treat the payload as unprotected.
+                data
+            }
+        } else {
+            data
+        }
 
     @Synchronized
     private fun loadMap(): MutableMap<String, String> {
@@ -184,19 +212,29 @@ private class EncryptedFileBackend(
 
     @Synchronized
     private fun saveMap(map: Map<String, String>) {
-        dir.mkdirs()
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv))
-        val props = Properties()
-        for ((k, v) in map) props.setProperty(k, v)
-        val payload = StringWriter().also { props.store(it, null) }.toString()
-        val ct = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
-        val tmp = File(dir, "store.enc.tmp")
-        tmp.writeText(Base64.getEncoder().encodeToString(protect(iv + ct)))
-        lockDown(tmp)
-        if (!tmp.renameTo(dataFile)) {
-            dataFile.writeText(tmp.readText()); tmp.delete()
+        // Desktop 1.0.1 F3(b): catch Throwable, not just Exception —
+        // a LinkageError from the JNA/DPAPI layer in this save path
+        // (first credential save, right after sign-in) previously
+        // escaped every Exception handler and killed the process.
+        try {
+            dir.mkdirs()
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            val props = Properties()
+            for ((k, v) in map) props.setProperty(k, v)
+            val payload = StringWriter().also { props.store(it, null) }.toString()
+            val ct = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+            val tmp = File(dir, "store.enc.tmp")
+            tmp.writeText(Base64.getEncoder().encodeToString(protect(iv + ct)))
+            lockDown(tmp)
+            if (!tmp.renameTo(dataFile)) {
+                dataFile.writeText(tmp.readText()); tmp.delete()
+            }
+        } catch (t: Throwable) {
+            System.err.println(
+                "Sentinel Mail: could not save stored data (${t.javaClass.simpleName}: ${t.message})",
+            )
         }
     }
 
@@ -285,6 +323,21 @@ private object WinDpapi {
         out.read()
         return readAndFree(out)
     }
+
+    /** Desktop 1.0.1 F3(a): a real DPAPI protect/unprotect
+     *  round-trip. Catches Throwable — JNA linkage failures are
+     *  Errors, not Exceptions. */
+    fun probe(): Boolean {
+        return try {
+            val sample = "sentinel-mail-dpapi-probe".toByteArray(Charsets.UTF_8)
+            unprotect(protect(sample)).contentEquals(sample)
+        } catch (t: Throwable) {
+            System.err.println(
+                "Sentinel Mail: Windows secure storage probe failed (${t.javaClass.simpleName}: ${t.message})",
+            )
+            false
+        }
+    }
 }
 
 /** The one desktop KV backend + the config-dir and posture facts. */
@@ -309,12 +362,31 @@ object DesktopKv {
     var osKeyStorageActive: Boolean = false
         private set
 
+    /** Honest downgrade: called when a previously-claimed OS store
+     *  fails in use, so the About label stops claiming it. */
+    fun noteOsKeyStorageInactive() {
+        osKeyStorageActive = false
+    }
+
     val backend: KVBackend by lazy {
         val os = System.getProperty("os.name").lowercase()
         when {
             os.contains("win") -> {
-                osKeyStorageActive = true
-                EncryptedFileBackend(configDir(), useDpapi = true)
+                // Desktop 1.0.1 F3(a): only claim OS key storage
+                // AFTER a real DPAPI round-trip probe passes. On
+                // probe failure, fall back honestly (labeled
+                // fallback, no active claim).
+                if (WinDpapi.probe()) {
+                    osKeyStorageActive = true
+                    EncryptedFileBackend(configDir(), useDpapi = true)
+                } else {
+                    osKeyStorageActive = false
+                    System.err.println(
+                        "Sentinel Mail: Windows secure storage is not available; " +
+                            "using the labeled encrypted file store instead.",
+                    )
+                    EncryptedFileBackend(configDir(), useDpapi = false)
+                }
             }
             SecretServiceBackend.available -> {
                 osKeyStorageActive = true
@@ -638,8 +710,9 @@ class DesktopMailCache(
                 lastAccessMs = now,
             )
             rewriteManifest(updated)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             // A cache write failure is a shrug, never a crash.
+            // (Throwable, not just Exception — Desktop 1.0.1 F3(b).)
         }
     }
 
@@ -650,7 +723,7 @@ class DesktopMailCache(
         if (!file.exists()) return null
         val text = try {
             decrypt(file.readBytes()).toString(StandardCharsets.UTF_8)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             runCatching { file.delete() }
             return null
         }
@@ -675,7 +748,7 @@ class DesktopMailCache(
             val tmp = File(dir, "manifest.json.tmp")
             tmp.writeText(CacheJson.manifestToJson(entries))
             tmp.renameTo(manifestFile())
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             // Same shrug discipline as Android's cache.
         }
     }

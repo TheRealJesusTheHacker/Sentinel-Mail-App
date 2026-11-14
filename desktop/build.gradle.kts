@@ -7,7 +7,7 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Sentinel Mail Desktop 1.0.0 — Compose Multiplatform port of the
+// Sentinel Mail Desktop 1.0.1 — Compose Multiplatform port of the
 // Android app. This module compiles the SHARED sources directly from
 // ../app/src/main/java (the whole mail engine — Eclipse Angus Mail is
 // pure JVM — plus every UI screen) and adds only the desktop platform
@@ -121,8 +121,55 @@ val generateDesktopStrings = tasks.register("generateDesktopStrings") {
         fun ktEscape(s: String): String = s
             .replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
             .replace("\n", "\\n").replace("\r", "").replace("\t", "\\t")
-        val en = parse(enFile)
-        val es = parse(esFile)
+        // Desktop 1.0.1 F5: desktop-only wording override. The
+        // shared strings.xml is correct on the phone and must NOT
+        // change; on a computer the same copy must say "this
+        // device", not "this phone". Applied here, inside the
+        // generator, to the parsed values for the known keys only
+        // (signin_privacy_line + the settings/lock keys that mention
+        // the phone), so only the generated desktop tables change.
+        // EN: "this phone" -> "this device"; ES (verified in
+        // values-es/strings.xml): "este teléfono" -> "este dispositivo".
+        val deviceKeys = setOf(
+            "signin_privacy_line",
+            "settings_cache_size",
+            "settings_cache_explainer",
+            "settings_account_line",
+            "settings_checks_explainer",
+            "settings_signout_explainer",
+            "settings_signout_body",
+            "lock_body",
+            "attachment_open_failed",
+            "notify_explainer_body",
+        )
+        fun applyDeviceWording(
+            pairs: List<Pair<String, String>>,
+            replacements: List<Pair<String, String>>,
+        ): List<Pair<String, String>> = pairs.map { (k, v) ->
+            if (k !in deviceKeys) {
+                k to v
+            } else {
+                var out = v
+                for ((from, to) in replacements) out = out.replace(from, to)
+                k to out
+            }
+        }
+        val en = applyDeviceWording(
+            parse(enFile),
+            listOf(
+                "this phone's" to "this device's",
+                "this phone" to "this device",
+                "the phone" to "this device",
+            ),
+        )
+        val es = applyDeviceWording(
+            parse(esFile),
+            listOf(
+                "este teléfono" to "este dispositivo",
+                "al teléfono" to "a este dispositivo",
+                "el teléfono" to "este dispositivo",
+            ),
+        )
         require(en.map { it.first } == es.map { it.first }) {
             "EN/ES string key order/sets differ — parity broken"
         }
@@ -195,7 +242,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Exe)
             packageName = "sentinel-mail"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Sentinel Mail — direct IMAP/SMTP mail client for Sentinel Mail, from Sentinel Safeguard"
             vendor = "Sentinel Safeguard LLC"
             linux {
