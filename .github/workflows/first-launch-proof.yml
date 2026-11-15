@@ -1,0 +1,502 @@
+name: First-launch proof (Windows)
+
+# WITHOUT-ME R-1: prove the SHIPPED Sentinel Mail Desktop 1.0.1 Windows
+# build installs, launches, stays alive, and honestly refuses a wrong
+# sign-in on a clean windows-latest runner - with no owner present.
+#
+# Probe values below are NON-CREDENTIAL test values by design:
+# ci-proof@sentinelsafeguard.net is a nonexistent account and
+# WrongPass-2026 is a deliberately wrong password. They exist only to
+# elicit the server's refusal sentence. No real credential appears in
+# this workflow; it uses only the built-in GITHUB_TOKEN.
+#
+# Pass bar: digest verified (release API digest AND local file hash)
+# + silent/portable install + main window alive 60s + the exact
+# refusal sentence "The mail server refused that address or password.
+# Check both and try again." seen via UIA within 90s + graceful close
+# + relaunch alive 30s. The SSL sentence instead of the refusal is a
+# partial outcome and fails the run honestly (see result.txt).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download release asset and verify digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: "108d14a4bb3cc1e2ffe45e71cef29e1959db9e177143512fe09e7026c8bb1899"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'proof-out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $resultFile = Join-Path $out 'result.txt'
+          $relJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/desktop-v1.0.1"
+          if ($LASTEXITCODE -ne 0) { throw "gh api release lookup failed" }
+          $rel = $relJson | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -eq 'Sentinel-Mail-Desktop-1.0.1.exe' }
+          if (-not $asset) { throw "release asset not found" }
+          $apiDigest = ($asset.digest -replace '^sha256:', '').ToLower()
+          gh release download desktop-v1.0.1 --repo $env:GITHUB_REPOSITORY --pattern 'Sentinel-Mail-Desktop-1.0.1.exe' --dir dl
+          if ($LASTEXITCODE -ne 0) { throw "gh release download failed" }
+          $fileHash = (Get-FileHash 'dl/Sentinel-Mail-Desktop-1.0.1.exe').Hash.ToLower()
+          Add-Content $resultFile "digest_expected=$env:EXPECTED_SHA256"
+          Add-Content $resultFile "digest_api=$apiDigest"
+          Add-Content $resultFile "digest_file=$fileHash"
+          $ok = ($apiDigest -eq $env:EXPECTED_SHA256) -and ($fileHash -eq $env:EXPECTED_SHA256)
+          Add-Content $resultFile "digest_ok=$($ok.ToString().ToLower())"
+          Write-Host "api=$apiDigest file=$fileHash expected=$env:EXPECTED_SHA256 ok=$ok"
+          if (-not $ok) { throw "digest mismatch" }
+
+      - name: Silent install (quiet, then passive, then portable layout)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = Join-Path $env:RUNNER_TEMP 'proof-out'
+          $resultFile = Join-Path $out 'result.txt'
+          $installer = Join-Path $env:GITHUB_WORKSPACE 'dl/Sentinel-Mail-Desktop-1.0.1.exe'
+          function Find-AppExe {
+            $roots = @("$env:LOCALAPPDATA\Sentinel Mail", "$env:ProgramFiles\Sentinel Mail", "${env:ProgramFiles(x86)}\Sentinel Mail")
+            foreach ($r in $roots) {
+              $p = Join-Path $r 'Sentinel Mail.exe'
+              if (Test-Path $p) { return $p }
+            }
+            foreach ($base in @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+              if ($base -and (Test-Path $base)) {
+                $hit = Get-ChildItem -Path $base -Filter 'Sentinel Mail.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { return $hit.FullName }
+              }
+            }
+            return $null
+          }
+          $route = $null; $appExe = $null
+          Write-Host 'attempt A: /quiet'
+          $p = Start-Process -FilePath $installer -ArgumentList '/quiet','/norestart','/log',(Join-Path $out 'install.log') -Wait -PassThru
+          Write-Host "attempt A exit code: $($p.ExitCode)"
+          Start-Sleep -Seconds 3
+          $appExe = Find-AppExe
+          if ($appExe) { $route = 'silent-quiet' }
+          if (-not $appExe) {
+            Write-Host 'attempt B: /passive'
+            $p = Start-Process -FilePath $installer -ArgumentList '/passive','/norestart','/log',(Join-Path $out 'install2.log') -Wait -PassThru
+            Write-Host "attempt B exit code: $($p.ExitCode)"
+            Start-Sleep -Seconds 3
+            $appExe = Find-AppExe
+            if ($appExe) { $route = 'silent-passive' }
+          }
+          if (-not $appExe) {
+            Write-Host 'attempt C: /layout + msiexec /a (portable)'
+            $layout = Join-Path $env:RUNNER_TEMP 'layout'
+            $portable = Join-Path $env:RUNNER_TEMP 'portable'
+            New-Item -ItemType Directory -Force -Path $layout, $portable | Out-Null
+            $p = Start-Process -FilePath $installer -ArgumentList '/layout',$layout -Wait -PassThru
+            Write-Host "layout exit code: $($p.ExitCode)"
+            $msi = Get-ChildItem -Path $layout -Filter '*.msi' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($msi) {
+              $mp = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/a',$msi.FullName,'/qn',("TARGETDIR=" + $portable) -Wait -PassThru
+              Write-Host "msiexec /a exit code: $($mp.ExitCode)"
+              $hit = Get-ChildItem -Path $portable -Filter 'Sentinel Mail.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($hit) { $appExe = $hit.FullName; $route = 'portable-layout' }
+            } else {
+              Write-Host 'no .msi found in layout output'
+              Get-ChildItem -Recurse $layout -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { Write-Host $_.FullName }
+            }
+          }
+          if ($appExe) {
+            Add-Content $resultFile 'install_ok=true'
+            Add-Content $resultFile "install_route=$route"
+            Add-Content $resultFile "app_exe=$appExe"
+            Add-Content $env:GITHUB_ENV "APP_EXE=$appExe"
+            Write-Host "installed via $route -> $appExe"
+          } else {
+            Add-Content $resultFile 'install_ok=false'
+            Add-Content $resultFile 'install_route=none'
+            throw 'all install attempts failed: app exe not found'
+          }
+
+      - name: Write proof driver scripts
+        shell: pwsh
+        run: |
+          $driverText = @'
+
+          # Common first-launch proof driver helpers (Windows, PowerShell 5.1).
+          # Dot-source this file, then call the app-specific flow.
+          $ErrorActionPreference = 'Continue'
+          $script:OutDir = $env:PROOF_OUT
+          if (-not $script:OutDir) { $script:OutDir = Join-Path $env:RUNNER_TEMP 'proof-out' }
+          New-Item -ItemType Directory -Force -Path $script:OutDir | Out-Null
+          $script:Log = Join-Path $script:OutDir 'driver.log'
+          function Log($msg) {
+            $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $msg
+            Write-Host $line
+            Add-Content -Path $script:Log -Value $line
+          }
+          function Result($key, $value) {
+            Add-Content -Path (Join-Path $script:OutDir 'result.txt') -Value "$key=$value"
+            Log "RESULT $key=$value"
+          }
+
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class W32 {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+            public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+          }
+          "@
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+
+          function Save-Shot([string]$name, [IntPtr]$hwnd) {
+            Start-Sleep -Milliseconds 400
+            $r = New-Object W32+RECT
+            [void][W32]::GetWindowRect($hwnd, [ref]$r)
+            $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+            if ($w -le 0 -or $h -le 0) { Log "screenshot $name skipped (bad rect)"; return $null }
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+            $path = Join-Path $script:OutDir $name
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            Log "screenshot saved $name ($w x $h)"
+            return $path
+          }
+
+          function Save-FullShot([string]$name) {
+            Start-Sleep -Milliseconds 400
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Left, $b.Top, 0, 0, (New-Object System.Drawing.Size($b.Width, $b.Height)))
+            $path = Join-Path $script:OutDir $name
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            Log "full screenshot saved $name"
+            return $path
+          }
+
+          function Get-Window([System.Diagnostics.Process]$proc, [int]$timeoutSec = 60) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($sw.Elapsed.TotalSeconds -lt $timeoutSec) {
+              $proc.Refresh()
+              if ($proc.HasExited) { Log "process exited while waiting for window (code $($proc.ExitCode))"; return [IntPtr]::Zero }
+              if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { return $proc.MainWindowHandle }
+              Start-Sleep -Milliseconds 700
+            }
+            return [IntPtr]::Zero
+          }
+
+          function Focus-Window([IntPtr]$hwnd) {
+            [void][W32]::ShowWindow($hwnd, 3)  # SW_MAXIMIZE
+            [void][W32]::SetForegroundWindow($hwnd)
+            Start-Sleep -Milliseconds 600
+          }
+
+          function Get-Uia([IntPtr]$hwnd) {
+            return [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+          }
+
+          function Dump-Uia([System.Windows.Automation.AutomationElement]$root, [string]$file) {
+            $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition)
+            $lines = @()
+            foreach ($el in $all) {
+              try {
+                $n = $el.Current.Name; $t = $el.Current.ControlType.ProgrammaticName
+                $r = $el.Current.BoundingRectangle
+                if ($n) { $lines += ("{0} | {1} | [{2},{3} {4}x{5}]" -f $t, $n, [int]$r.X, [int]$r.Y, [int]$r.Width, [int]$r.Height) }
+              } catch {}
+            }
+            $lines | Set-Content -Path (Join-Path $script:OutDir $file) -Encoding UTF8
+            Log "UIA dump: $($lines.Count) named elements -> $file"
+            return $lines
+          }
+
+          function Find-Uia([System.Windows.Automation.AutomationElement]$root, [string]$name) {
+            $cond = New-Object System.Windows.Automation.PropertyCondition(
+              [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+          }
+
+          function Find-UiaLike([System.Windows.Automation.AutomationElement]$root, [string]$substr) {
+            $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+              try { if ($el.Current.Name -and $el.Current.Name.Contains($substr)) { return $el } } catch {}
+            }
+            return $null
+          }
+
+          function Click-El([System.Windows.Automation.AutomationElement]$el, [string]$what) {
+            if (-not $el) { Log "click skipped: $what not found"; return $false }
+            try {
+              $pat = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+              $pat.Invoke(); Log "invoked (UIA Invoke): $what"; return $true
+            } catch {}
+            try {
+              $r = $el.Current.BoundingRectangle
+              if ($r.Width -gt 0) {
+                $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2)
+                [void][W32]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 150
+                [W32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+                [W32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+                Log "clicked (mouse @ $x,$y): $what"; return $true
+              }
+            } catch { Log "click failed for $what : $_" }
+            return $false
+          }
+
+          function Type-Into([System.Windows.Automation.AutomationElement]$el, [string]$text, [string]$what) {
+            if (-not (Click-El $el $what)) { return $false }
+            Start-Sleep -Milliseconds 250
+            # Escape SendKeys metacharacters by brace-quoting them.
+            $safe = $text -replace '([+^%~(){}[\]])', '{$1}'
+            [System.Windows.Forms.SendKeys]::SendWait($safe)
+            Log "typed into $what"
+            return $true
+          }
+
+          function Watch-Alive([System.Diagnostics.Process]$proc, [int]$seconds, [string]$label) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $ok = $true
+            while ($sw.Elapsed.TotalSeconds -lt $seconds) {
+              if ($proc.HasExited) { Log "ALIVE-WATCH FAIL ($label): exited after $([int]$sw.Elapsed.TotalSeconds)s code $($proc.ExitCode)"; $ok = $false; break }
+              Start-Sleep -Seconds 3
+            }
+            if ($ok) { Log "ALIVE-WATCH PASS ($label): alive for ${seconds}s" }
+            return $ok
+          }
+
+          function Get-ProcessWindows([int]$pid_) {
+            $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+            $cond = New-Object System.Windows.Automation.PropertyCondition(
+              [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $pid_)
+            $wins = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+            $titles = @()
+            foreach ($w in $wins) { try { $titles += $w.Current.Name } catch {} }
+            return $titles
+          }
+
+          '@
+          $driverText | Set-Content -Path "$env:RUNNER_TEMP\common-driver.ps1" -Encoding UTF8
+          $flowText = @'
+
+          $ErrorActionPreference = 'Continue'
+          $env:PROOF_OUT = Join-Path $env:RUNNER_TEMP 'proof-out'
+          . "$env:RUNNER_TEMP\common-driver.ps1"
+
+          $REFUSAL = 'The mail server refused that address or password. Check both and try again.'
+          $SSL_PART = 'The secure connection to the mail server could not be established.'
+          # Non-credential test values (deliberately wrong probe; see workflow header):
+          $PROBE_ADDR = 'ci-proof@sentinelsafeguard.net'
+          $PROBE_PASS = 'WrongPass-2026'
+
+          $pass = $true
+          $exe = $env:APP_EXE
+          if (-not $exe -or -not (Test-Path $exe)) {
+            Result 'app_exe_found' 'false'
+            Result 'verdict' 'FAIL-no-exe'
+            exit 1
+          }
+          Result 'app_exe_found' 'true'
+          Log "app exe: $exe"
+
+          function Get-Edits($rootEl) {
+            $all = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition)
+            $edits = @()
+            foreach ($el in $all) {
+              try {
+                if ($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { $edits += $el }
+              } catch {}
+            }
+            return $edits
+          }
+
+          function Close-App($proc, $label) {
+            if (-not $proc -or $proc.HasExited) { Log "close ($label): already exited"; return $true }
+            try { [void]$proc.CloseMainWindow() } catch { Log "CloseMainWindow ($label) threw: $_" }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($sw.Elapsed.TotalSeconds -lt 12) {
+              if ($proc.HasExited) { Log "close ($label): exited gracefully"; return $true }
+              Start-Sleep -Milliseconds 800
+              $proc.Refresh()
+            }
+            Log "close ($label): forcing stop"
+            try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { Log "stop failed: $_" }
+            Start-Sleep -Seconds 1
+            return $proc.HasExited
+          }
+
+          function Record-Store {
+            $storeDir = Join-Path $env:APPDATA 'SentinelMail'
+            $exists = Test-Path $storeDir
+            Result 'store_dir' $storeDir
+            Result 'store_dir_exists' "$exists".ToLower()
+            if ($exists) {
+              $names = Get-ChildItem -Recurse -Force $storeDir | ForEach-Object { $_.FullName.Substring($storeDir.Length + 1) }
+              Result 'store_files' (($names -join ';') -replace '\s+', ' ')
+              Result 'store_enc_present' "$([bool]($names -contains 'store.enc'))".ToLower()
+            } else {
+              Result 'store_files' '(none)'
+              Result 'store_enc_present' 'false'
+            }
+          }
+
+          # ---------- first launch ----------
+          $proc = Start-Process -FilePath $exe -PassThru
+          Log "launched pid $($proc.Id)"
+          $hwnd = Get-Window $proc 120
+          if ($hwnd -eq [IntPtr]::Zero) {
+            Result 'window_seen' 'false'
+            Result 'verdict' 'FAIL-no-window'
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            exit 1
+          }
+          Result 'window_seen' 'true'
+          Focus-Window $hwnd
+          Save-Shot '01-main.png' $hwnd | Out-Null
+          $root = Get-Uia $hwnd
+          Dump-Uia $root 'uia-01.txt' | Out-Null
+          $titles = Get-ProcessWindows $proc.Id
+          Result 'window_titles' (($titles -join ';') -replace '\s+', ' ')
+
+          $alive = Watch-Alive $proc 60 'first-launch'
+          Result 'alive_60s' "$alive".ToLower()
+          if (-not $alive) { $pass = $false }
+
+          # ---------- wrong-password sign-in probe ----------
+          $outcome = 'none'
+          $crashed = $false
+          if ($proc.HasExited) {
+            $crashed = $true
+            Log 'process exited before sign-in probe could run'
+          } else {
+            $proc.Refresh(); $hwnd = $proc.MainWindowHandle
+            $root = Get-Uia $hwnd
+            $edits = Get-Edits $root
+            Log "edit controls found: $($edits.Count)"
+            $addrField = $null; $passField = $null
+            if ($edits.Count -ge 1) { $addrField = $edits[0] }
+            if ($edits.Count -ge 2) { $passField = $edits[1] }
+            if (-not $addrField) { $addrField = Find-Uia $root 'Email address' }
+            if (-not $passField) { $passField = Find-Uia $root 'Password' }
+            $typedAddr = $false; $typedPass = $false
+            if ($addrField) { $typedAddr = Type-Into $addrField $PROBE_ADDR 'address field' } else { Log 'address field NOT FOUND' }
+            Start-Sleep -Milliseconds 400
+            if ($passField) { $typedPass = Type-Into $passField $PROBE_PASS 'password field' } else { Log 'password field NOT FOUND' }
+            Result 'typed_address' "$typedAddr".ToLower()
+            Result 'typed_password' "$typedPass".ToLower()
+            Start-Sleep -Milliseconds 400
+            $root = Get-Uia $hwnd
+            $btn = Find-Uia $root 'Sign in'
+            if (-not $btn) { $btn = Find-UiaLike $root 'Sign in' }
+            $clicked = Click-El $btn 'Sign in button'
+            Result 'clicked_signin' "$clicked".ToLower()
+            if ($clicked) {
+              $sw = [System.Diagnostics.Stopwatch]::StartNew()
+              while ($sw.Elapsed.TotalSeconds -lt 90) {
+                if ($proc.HasExited) { $crashed = $true; Log "process EXITED during sign-in wait (code $($proc.ExitCode))"; break }
+                Start-Sleep -Seconds 5
+                $proc.Refresh()
+                if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+                $hwnd = $proc.MainWindowHandle
+                $root = Get-Uia $hwnd
+                $lines = Dump-Uia $root 'uia-poll.txt'
+                $text = $lines -join "`n"
+                if ($text.Contains($REFUSAL)) { $outcome = 'refusal'; break }
+                if ($text.Contains($SSL_PART)) { $outcome = 'ssl'; break }
+                if (Find-UiaLike $root 'refused that address') { $outcome = 'refusal'; break }
+                if (Find-UiaLike $root 'secure connection to the mail server could not') { $outcome = 'ssl'; break }
+              }
+              Log "sign-in poll finished: outcome=$outcome after $([int]$sw.Elapsed.TotalSeconds)s"
+            }
+          }
+          Result 'signin_outcome' $outcome
+          Result 'refusal_sentence_seen' "$($outcome -eq 'refusal')".ToLower()
+          Result 'ssl_sentence_seen' "$($outcome -eq 'ssl')".ToLower()
+          Result 'crashed_during_signin' "$crashed".ToLower()
+          if ($outcome -ne 'refusal') { $pass = $false }
+          if ($crashed) { $pass = $false }
+
+          if (-not $proc.HasExited) {
+            $proc.Refresh(); $hwnd = $proc.MainWindowHandle
+            if ($hwnd -ne [IntPtr]::Zero) {
+              Focus-Window $hwnd
+              Save-Shot '02-refusal.png' $hwnd | Out-Null
+              Save-FullShot '02-refusal-full.png' | Out-Null
+              $root = Get-Uia $hwnd
+              Dump-Uia $root 'uia-02.txt' | Out-Null
+            }
+          } else {
+            Save-FullShot '02-refusal-full.png' | Out-Null
+          }
+
+          Record-Store
+
+          # ---------- close + relaunch ----------
+          $closed = Close-App $proc 'first'
+          Result 'close_ok' "$closed".ToLower()
+          Start-Sleep -Seconds 2
+          $proc2 = Start-Process -FilePath $exe -PassThru
+          Log "relaunched pid $($proc2.Id)"
+          $hwnd2 = Get-Window $proc2 90
+          if ($hwnd2 -eq [IntPtr]::Zero) {
+            Result 'relaunch_window_seen' 'false'
+            Result 'relaunch_alive_30s' 'false'
+            $pass = $false
+          } else {
+            Result 'relaunch_window_seen' 'true'
+            Focus-Window $hwnd2
+            Save-Shot '03-relaunch.png' $hwnd2 | Out-Null
+            $root2 = Get-Uia $hwnd2
+            Dump-Uia $root2 'uia-03.txt' | Out-Null
+            $alive2 = Watch-Alive $proc2 30 'relaunch'
+            Result 'relaunch_alive_30s' "$alive2".ToLower()
+            if (-not $alive2) { $pass = $false }
+          }
+          Close-App $proc2 'relaunch' | Out-Null
+
+          if ($pass) {
+            Result 'verdict' 'PASS'
+            exit 0
+          } elseif ($outcome -eq 'ssl') {
+            Result 'verdict' 'PARTIAL-SSL-sentence-instead-of-refusal'
+            exit 1
+          } else {
+            Result 'verdict' 'FAIL'
+            exit 1
+          }
+
+          '@
+          $flowText | Set-Content -Path "$env:RUNNER_TEMP\flow.ps1" -Encoding UTF8
+          Write-Host 'driver + flow written'
+
+      - name: Drive first launch and wrong-password sign-in
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\flow.ps1"
+          exit $LASTEXITCODE
+
+      - name: Upload proof artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: first-launch-proof-mail
+          path: ${{ runner.temp }}/proof-out
+          if-no-files-found: warn
+
