@@ -360,9 +360,39 @@ jobs:
           # ---------- first launch ----------
           $proc = Start-Process -FilePath $exe -PassThru
           Log "launched pid $($proc.Id)"
-          $hwnd = Get-Window $proc 120
+          $hwnd = Get-Window $proc 45
+          if ($hwnd -eq [IntPtr]::Zero -and -not $proc.HasExited) {
+            Log 'MainWindowHandle still zero after 45s; trying UIA / title fallbacks'
+            $sw2 = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($sw2.Elapsed.TotalSeconds -lt 75 -and $hwnd -eq [IntPtr]::Zero) {
+              $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+              $wins = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+              foreach ($w in $wins) {
+                try {
+                  $nm = $w.Current.Name; $wpid = $w.Current.ProcessId; $wh = $w.Current.NativeWindowHandle
+                  if ($nm) { Log "top-level window: pid=$wpid hwnd=$wh name='$nm'" }
+                  if ($nm -eq 'Sentinel Mail' -and $wh -ne 0) { $hwnd = [IntPtr]$wh; Log "adopted window by title from pid $wpid"; break }
+                  if ($wpid -eq $proc.Id -and $wh -ne 0) { $hwnd = [IntPtr]$wh; Log 'adopted window by pid via UIA'; break }
+                } catch {}
+              }
+              if ($hwnd -eq [IntPtr]::Zero) {
+                Start-Sleep -Seconds 5
+                $proc.Refresh()
+                if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $proc.MainWindowHandle }
+              }
+            }
+          }
           if ($hwnd -eq [IntPtr]::Zero) {
             Result 'window_seen' 'false'
+            Save-FullShot '00-nowindow-full.png' | Out-Null
+            $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+            $wins = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+            $desc = @()
+            foreach ($w in $wins) { try { $desc += ("pid={0} hwnd={1} class={2} name={3}" -f $w.Current.ProcessId, $w.Current.NativeWindowHandle, $w.Current.ClassName, $w.Current.Name) } catch {} }
+            $desc | Set-Content -Path (Join-Path $script:OutDir 'uia-root.txt') -Encoding UTF8
+            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Log "proc with title: $($_.Id) $($_.ProcessName) '$($_.MainWindowTitle)'" }
+            Log "launched process exited=$($proc.HasExited)"
+            Record-Store
             Result 'verdict' 'FAIL-no-window'
             if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
             exit 1
