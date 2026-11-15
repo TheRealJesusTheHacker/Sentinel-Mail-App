@@ -537,7 +537,12 @@ jobs:
           Start-Sleep -Milliseconds 400
           Save-Shot '02-filled.png' $hwnd | Out-Null
           Result 'typed_via' 'coordinates+sendkeys'
-          Click-At $cx ([int]($rect.Top + $H * 0.68)) 'Sign in button'
+          # Sign-in fraction calibrated from run 43702158258's own
+          # screenshots: at 0.68 the click landed on the "Advanced
+          # server settings" toggle (the 03 shot shows it expanded,
+          # no sign-in submitted). The filled form's Sign in button
+          # center measures ~0.79 of the window height.
+          Click-At $cx ([int]($rect.Top + $H * 0.79)) 'Sign in button'
           Result 'clicked_signin' 'true-coordinate'
           Log 'waiting 50s for the server answer (refusal expected)'
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
