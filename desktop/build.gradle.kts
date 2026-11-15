@@ -7,7 +7,7 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Sentinel Mail Desktop 1.0.1 — Compose Multiplatform port of the
+// Sentinel Mail Desktop 1.0.2 — Compose Multiplatform port of the
 // Android app. This module compiles the SHARED sources directly from
 // ../app/src/main/java (the whole mail engine — Eclipse Angus Mail is
 // pure JVM — plus every UI screen) and adds only the desktop platform
@@ -242,7 +242,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Exe)
             packageName = "sentinel-mail"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
             description = "Sentinel Mail — direct IMAP/SMTP mail client for Sentinel Mail, from Sentinel Safeguard"
             vendor = "Sentinel Safeguard LLC"
             linux {

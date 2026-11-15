@@ -74,3 +74,36 @@
 -keep interface net.sentinelsafeguard.mailapp.data.WinDpapi$Crypt32 { *; }
 -keep interface net.sentinelsafeguard.mailapp.data.WinDpapi$Kernel32 { *; }
 -keep class net.sentinelsafeguard.mailapp.data.WinDpapi$DataBlob { *; }
+
+# ---------------------------------------------------------------------
+# kotlinx-coroutines — Main dispatcher ServiceLoader contract
+# (Desktop 1.0.2 fix; WITHOUT-ME R-1 conviction, 2026-11-15).
+#
+# Dispatchers.Main on the desktop resolves through ServiceLoader:
+# kotlinx-coroutines-swing's jar carries
+#   META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory
+#     -> kotlinx.coroutines.swing.SwingDispatcherFactory
+# and MainDispatcherLoader instantiates the named provider by class
+# name at first touch (Main.kt's appScope initializer touches
+# Dispatchers.Main at class-load). The 1.0.1 rules had NO coroutines
+# keeps, so ProGuard stripped/renamed the provider class while the
+# services file still named it: every launch of the shipped Windows
+# build died with
+#   ServiceConfigurationError: ...MainDispatcherFactory:
+#   Provider kotlinx.coroutines.swing.SwingDispatcherFactory not found
+# (proof runs 43695976489 / 43696305834 / 43696889575).
+#
+# The keeps below are the targeted set kotlinx-coroutines itself
+# ships as consumer rules — the factory interface name, every
+# MainDispatcherFactory implementation, and the Swing provider
+# itself, all under their original names. No broad keeps.
+# ---------------------------------------------------------------------
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keep class * implements kotlinx.coroutines.internal.MainDispatcherFactory {
+    <init>();
+}
+-keep class kotlinx.coroutines.swing.SwingDispatcherFactory { *; }
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keep class * implements kotlinx.coroutines.CoroutineExceptionHandler {
+    <init>();
+}
