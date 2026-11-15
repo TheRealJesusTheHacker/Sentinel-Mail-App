@@ -1,6 +1,6 @@
 name: First-launch proof (Windows)
 
-# WITHOUT-ME R-1: prove the SHIPPED Sentinel Mail Desktop 1.0.1 Windows
+# WITHOUT-ME R-1: prove the SHIPPED Sentinel Mail Desktop 1.0.2 Windows
 # build installs, launches, stays alive, and honestly refuses a wrong
 # sign-in on a clean windows-latest runner - with no owner present.
 #
@@ -9,6 +9,14 @@ name: First-launch proof (Windows)
 # WrongPass-2026 is a deliberately wrong password. They exist only to
 # elicit the server's refusal sentence. No real credential appears in
 # this workflow; it uses only the built-in GITHUB_TOKEN.
+#
+# 1.0.2 closes the 1.0.1 conviction: the 1.0.1 runs of this proof
+# (43695976489, 43696305834, 43696889575) all failed at startup with
+# ServiceConfigurationError - the ProGuard release build had stripped
+# kotlinx.coroutines.swing.SwingDispatcherFactory. 1.0.2 keeps the
+# Main-dispatcher factory through ProGuard; this run is the full
+# pass the 1.0.1 runs never reached (incl. hunt F2 refusal + the
+# F3-adjacent DPAPI/store facts on relaunch).
 #
 # Pass bar: digest verified (release API digest AND local file hash)
 # + silent/portable install + main window alive 60s + wrong-password
@@ -35,21 +43,21 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA256: "108d14a4bb3cc1e2ffe45e71cef29e1959db9e177143512fe09e7026c8bb1899"
+          EXPECTED_SHA256: "c718445ba5c4174921b913bd3932da9e9a71fce89ecbecd263602ac47fa71674"
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'proof-out'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $resultFile = Join-Path $out 'result.txt'
-          $relJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/desktop-v1.0.1"
+          $relJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/desktop-v1.0.2"
           if ($LASTEXITCODE -ne 0) { throw "gh api release lookup failed" }
           $rel = $relJson | ConvertFrom-Json
-          $asset = $rel.assets | Where-Object { $_.name -eq 'Sentinel-Mail-Desktop-1.0.1.exe' }
+          $asset = $rel.assets | Where-Object { $_.name -eq 'Sentinel-Mail-Desktop-1.0.2.exe' }
           if (-not $asset) { throw "release asset not found" }
           $apiDigest = ($asset.digest -replace '^sha256:', '').ToLower()
-          gh release download desktop-v1.0.1 --repo $env:GITHUB_REPOSITORY --pattern 'Sentinel-Mail-Desktop-1.0.1.exe' --dir dl
+          gh release download desktop-v1.0.2 --repo $env:GITHUB_REPOSITORY --pattern 'Sentinel-Mail-Desktop-1.0.2.exe' --dir dl
           if ($LASTEXITCODE -ne 0) { throw "gh release download failed" }
-          $fileHash = (Get-FileHash 'dl/Sentinel-Mail-Desktop-1.0.1.exe').Hash.ToLower()
+          $fileHash = (Get-FileHash 'dl/Sentinel-Mail-Desktop-1.0.2.exe').Hash.ToLower()
           Add-Content $resultFile "digest_expected=$env:EXPECTED_SHA256"
           Add-Content $resultFile "digest_api=$apiDigest"
           Add-Content $resultFile "digest_file=$fileHash"
@@ -64,7 +72,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $out = Join-Path $env:RUNNER_TEMP 'proof-out'
           $resultFile = Join-Path $out 'result.txt'
-          $installer = Join-Path $env:GITHUB_WORKSPACE 'dl/Sentinel-Mail-Desktop-1.0.1.exe'
+          $installer = Join-Path $env:GITHUB_WORKSPACE 'dl/Sentinel-Mail-Desktop-1.0.2.exe'
           function Find-AppExe {
             $roots = @("$env:LOCALAPPDATA\Sentinel Mail", "$env:ProgramFiles\Sentinel Mail", "${env:ProgramFiles(x86)}\Sentinel Mail")
             foreach ($r in $roots) {
