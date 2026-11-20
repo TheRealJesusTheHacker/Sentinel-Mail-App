@@ -56,7 +56,7 @@ class NewMailWorker(
                     val fresh = service
                         .listMessages(
                             account.address, account.password, "INBOX",
-                            limit = 100, snippets = false,
+                            limit = 100,
                         )
                         .filter { it.uid > lastUid && it.unread }
                     if (settings.notificationsEnabled) {

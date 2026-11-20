@@ -23,12 +23,16 @@ data class ListedFolder(
 )
 
 /** One row of a message list. Extended over the Command App's
- * summary with the star, the attachment marker, and a real snippet
- * (the dedicated app fetches a bounded text peek per list page).
- * 1.2.0 adds the threading headers (Message-ID / In-Reply-To /
- * References, fetched with the envelope) that [Threading] groups
- * by, and [folderName], which is how an all-folders search result
- * says where it lives. */
+ * summary with the star and the attachment marker. [snippet] was
+ * a bounded text peek per list page through 1.2.2; 1.2.3 stopped
+ * fetching bodies for the list (each peek was a separate IMAP
+ * round trip — perf audit F2), so the field remains for the
+ * model's shape and the cache format but list loads leave it
+ * empty, and the row hides the line when it is blank. 1.2.0 adds
+ * the threading headers (Message-ID / In-Reply-To / References,
+ * fetched with the envelope) that [Threading] groups by, and
+ * [folderName], which is how an all-folders search result says
+ * where it lives. */
 data class MailSummary(
     val uid: Long,
     val subject: String,

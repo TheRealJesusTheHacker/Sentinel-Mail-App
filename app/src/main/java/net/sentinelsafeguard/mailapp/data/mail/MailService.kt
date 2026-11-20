@@ -52,8 +52,10 @@ import java.util.Properties
  * same engine with what a mail-first app needs: full compose
  * (new / reply / reply-all / forward) with attachments, IMAP
  * drafts, Sent appends on send, star toggles, arbitrary moves,
- * permanent delete from Trash, attachment download, and list
- * snippets. Extensions are marked as such at each function.
+ * permanent delete from Trash, and attachment download.
+ * Extensions are marked as such at each function. (List
+ * snippets were one through 1.2.2; 1.2.3 removed the per-message
+ * body peek that produced them — see listMessages.)
  *
  * The mailbox password is supplied per call from SecureStore by
  * the caller, is only ever sent to the mail server over TLS, and
@@ -332,7 +334,6 @@ class MailService(
         folderName: String,
         limit: Int = 40,
         forceRefresh: Boolean = false,
-        snippets: Boolean = true,
     ): List<MailSummary> = withContext(Dispatchers.IO) {
         if (!forceRefresh && cachedFolder == folderName && cachedSummaries.isNotEmpty()) {
             return@withContext cachedSummaries
@@ -355,6 +356,12 @@ class MailService(
                     add(FetchProfile.Item.ENVELOPE)
                     add(FetchProfile.Item.FLAGS)
                     add(FetchProfile.Item.CONTENT_INFO)
+                    // UIDs ride the same batch (1.2.3, perf audit
+                    // F7): without the item, the per-message
+                    // getUID below can trickle out as its own
+                    // FETCH per message on messages whose UID the
+                    // envelope response didn't carry.
+                    add(FetchProfile.Item.UID)
                     // Threading headers (1.2.0): fetched with the
                     // envelope so the list can group conversations
                     // without opening individual messages.
@@ -372,17 +379,21 @@ class MailService(
                         to = formatAddresses(message.allRecipients),
                         dateText = formatDate(message.receivedDate ?: message.sentDate),
                         unread = !message.isSet(Flags.Flag.SEEN),
-                        // Extension over the port: a bounded peek at
-                        // the first text part (per-section fetch —
-                        // BODYSTRUCTURE is already in hand from
-                        // CONTENT_INFO), capped hard. Callers that
-                        // only need headers (the periodic checker)
-                        // pass snippets = false and skip the peek.
-                        snippet = if (snippets) {
-                            runCatching { peekSnippet(message) }.getOrDefault("")
-                        } else {
-                            ""
-                        },
+                        // NO body peek (1.2.3, perf audit F2):
+                        // through 1.2.2 this mapping opened the
+                        // first text part's stream per message —
+                        // the body was never in the batched fetch,
+                        // so each read was its own sequential IMAP
+                        // round trip, up to `limit` of them AFTER
+                        // the headers had already arrived, before
+                        // the list could render. Angus offers no
+                        // batched partial-body fetch to replace it
+                        // with, so list rows render from the header
+                        // batch alone and the snippet line (which
+                        // the row already hides when blank) stays
+                        // empty. Opening the message remains the
+                        // one place body text is fetched.
+                        snippet = "",
                         starred = message.isSet(Flags.Flag.FLAGGED),
                         hasAttachments = runCatching { structureHasAttachments(message) }
                             .getOrDefault(false),
@@ -534,6 +545,9 @@ class MailService(
                 add(FetchProfile.Item.ENVELOPE)
                 add(FetchProfile.Item.FLAGS)
                 add(FetchProfile.Item.CONTENT_INFO)
+                // UIDs in the batch, same reason as the list
+                // path (1.2.3, perf audit F7).
+                add(FetchProfile.Item.UID)
                 add("Message-ID")
             }
             folder.fetch(found.toTypedArray(), profile)
@@ -1145,16 +1159,6 @@ class MailService(
     private fun structureHasAttachments(message: Message): Boolean =
         collectParts(message).any { isAttachment(it) }
 
-    private fun peekSnippet(message: Message): String {
-        val parts = collectParts(message)
-        val part = parts.firstOrNull { it.isMimeType("text/plain") && !isAttachment(it) }
-            ?: parts.firstOrNull { it.isMimeType("text/html") && !isAttachment(it) }
-            ?: return ""
-        val raw = part.inputStream.use { readCapped(it, SNIPPET_READ_CAP).toString(Charsets.UTF_8) }
-        val text = if (part.isMimeType("text/html")) MailText.htmlToText(raw) else raw
-        return MailText.makeSnippet(text)
-    }
-
     /** IMAP body-part index path ("2", "1.3") for a part, computed
      * from the message's own structure. */
     private fun partIndexOf(root: Part, target: Part): String {
@@ -1226,7 +1230,6 @@ class MailService(
         /** The server's own message-size ceiling (SIZE 26214400,
          * verified in the live EHLO on 2026-11-09). */
         const val MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
-        const val SNIPPET_READ_CAP = 8192
 
         /** Inline-image caps (1.2.0): one part, then the whole
          * message's set. Generous for real mail (logos and inline
