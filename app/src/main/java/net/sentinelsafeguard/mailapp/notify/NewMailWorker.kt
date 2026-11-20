@@ -31,7 +31,7 @@ class NewMailWorker(
         val repo = AccountRepository(secure)
         val account = repo.activeAccount() ?: return Result.success()
         val service = repo.serviceFor(account)
-        return try {
+        val result = try {
             val (validity, maxUid) = service.inboxState(account.address, account.password)
             val lastValidity = settings.lastSeenInboxUidValidity
             val lastUid = settings.lastSeenInboxUid
@@ -99,6 +99,11 @@ class NewMailWorker(
             // user-facing alarm — the mailbox may just be offline.
             Result.retry()
         }
+        // This service is built per run: release its connection
+        // (shared within the run since 1.2.3) instead of leaving
+        // it open for the server to reap.
+        service.clearCache()
+        return result
     }
 
     companion object {

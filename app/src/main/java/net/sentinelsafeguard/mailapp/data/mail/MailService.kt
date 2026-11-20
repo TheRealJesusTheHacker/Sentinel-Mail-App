@@ -3,11 +3,13 @@ package net.sentinelsafeguard.mailapp.data.mail
 import jakarta.mail.FetchProfile
 import jakarta.mail.Flags
 import jakarta.mail.Folder
+import jakarta.mail.FolderClosedException
 import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Part
 import jakarta.mail.Session
 import jakarta.mail.Store
+import jakarta.mail.StoreClosedException
 import jakarta.mail.Transport
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeBodyPart
@@ -23,10 +25,15 @@ import jakarta.mail.search.SubjectTerm
 import jakarta.activation.DataHandler
 import jakarta.mail.util.ByteArrayDataSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.eclipse.angus.mail.imap.IMAPFolder
 import net.sentinelsafeguard.mailapp.config.MailConfig
+import java.io.EOFException
 import java.io.InputStream
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +104,7 @@ class MailService(
         cachedSummaries = emptyList()
         lastInboxValidity = -1L
         lastInboxMaxUid = -1L
+        closeConnection()
     }
 
     private fun imapSession(): Session {
@@ -116,22 +124,120 @@ class MailService(
         return Session.getInstance(props)
     }
 
-    private fun <T> withStore(username: String, password: String, block: (Store) -> T): T {
-        val store = imapSession().getStore("imap")
+    // ---- the shared connection (1.2.3, perf audit F1) ----
+    //
+    // ONE authenticated Store per signed-in session, reused by
+    // every operation. Through 1.2.2 the shape above connected,
+    // worked, and hung up on EVERY call — DNS + TCP + TLS +
+    // LOGIN before a single byte of mail moved, 3–5 times just
+    // to open the inbox and once more per tap after that, each
+    // one an independent chance to stall or fail on a weak link.
+    //
+    // All access is serialized on [connectionMutex]: an IMAP
+    // connection has exactly one selected folder, and the folder
+    // discipline throughout this class (open, work, close in a
+    // finally) already assumed one operation at a time. A block
+    // that fails because the connection itself died drops the
+    // store, so the next caller reconnects instead of reusing a
+    // corpse. [clearCache] (sign-out) closes it for real, and
+    // per-run services (the periodic worker, the sign-in check)
+    // close theirs through [closeConnection] when they finish.
+
+    private val connectionMutex = Mutex()
+
+    @Volatile
+    private var sharedStore: Store? = null
+
+    @Volatile
+    private var sharedStoreUser: String? = null
+
+    private suspend fun <T> withStore(
+        username: String,
+        password: String,
+        block: (Store) -> T,
+    ): T = connectionMutex.withLock {
+        val store = acquireStoreLocked(username, password)
         try {
-            store.connect(config.host, config.imapPort, username, password)
-            return block(store)
-        } finally {
-            runCatching { store.close() }
+            block(store)
+        } catch (e: Exception) {
+            // A dead connection is dropped here, once, so no
+            // later caller inherits it; the failure itself still
+            // surfaces to this caller unchanged.
+            if (isConnectionFailure(e)) dropStoreLocked(store)
+            throw e
         }
     }
 
+    /** The live shared store, connected on first use (or when
+     * the account behind it changed). Caller holds
+     * [connectionMutex]. */
+    private fun acquireStoreLocked(username: String, password: String): Store {
+        val existing = sharedStore
+        if (existing != null && sharedStoreUser == username && existing.isConnected) {
+            return existing
+        }
+        if (existing != null) dropStoreLocked(existing)
+        val fresh = imapSession().getStore("imap")
+        fresh.connect(config.host, config.imapPort, username, password)
+        sharedStore = fresh
+        sharedStoreUser = username
+        return fresh
+    }
+
+    /** Forget [store] as the shared connection and close it. */
+    private fun dropStoreLocked(store: Store) {
+        if (sharedStore === store) {
+            sharedStore = null
+            sharedStoreUser = null
+        }
+        runCatching { store.close() }
+    }
+
+    /** Close the shared connection, if any. Sign-out reaches
+     * this through [clearCache]; per-run services call it (also
+     * through [clearCache]) when their run ends. */
+    fun closeConnection() {
+        val store = sharedStore
+        sharedStore = null
+        sharedStoreUser = null
+        if (store != null) runCatching { store.close() }
+    }
+
+    /** True when [e] says the IMAP connection itself failed —
+     * closed store/folder, EOF, a dead or timed-out socket —
+     * rather than the server refusing an operation. That
+     * distinction decides whether the shared store is a corpse
+     * to drop or a live connection having a bad minute. */
+    private fun isConnectionFailure(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        while (cur != null) {
+            when (cur) {
+                is StoreClosedException,
+                is FolderClosedException,
+                is EOFException,
+                is SocketException,
+                is SocketTimeoutException,
+                -> return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
     /** Sign-in proof: connect and list. Throws on bad credentials,
-     * with the server's refusal as the message. */
+     * with the server's refusal as the message. This service is
+     * throwaway (the caller builds it just for the check), so
+     * the connection it opens is closed again on the way out —
+     * the shared-connection rule must not leak one per sign-in
+     * attempt. */
     suspend fun verifyCredentials(username: String, password: String): Int =
         withContext(Dispatchers.IO) {
-            withStore(username, password) { store ->
-                store.defaultFolder.list("*").count { it.exists() }
+            try {
+                withStore(username, password) { store ->
+                    store.defaultFolder.list("*").count { it.exists() }
+                }
+            } finally {
+                closeConnection()
             }
         }
 

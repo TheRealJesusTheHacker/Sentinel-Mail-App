@@ -57,6 +57,9 @@ object SnoozeProcessor {
             remaining = SnoozeLogic.remove(remaining, record.messageId)
             if (ok) moved++
         }
+        // Per-run service: release its connection (shared within
+        // the run since 1.2.3) rather than leaving it open.
+        service.clearCache()
         settings.snoozeRecordsEncoded = SnoozeLogic.encode(remaining)
         return moved
     }
