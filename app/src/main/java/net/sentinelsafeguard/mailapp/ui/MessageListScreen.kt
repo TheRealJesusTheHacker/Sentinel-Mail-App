@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.sentinelsafeguard.mailapp.R
 import net.sentinelsafeguard.mailapp.data.mail.AllFolderSearch
@@ -142,7 +143,20 @@ fun MessageListScreen(
         scope.launch {
             try {
                 error = null
-                messages = viewModel.loadMessages(folder, forceRefresh = force)
+                messages = viewModel.loadMessages(
+                    folder,
+                    forceRefresh = force,
+                    onCached = { saved ->
+                        // Cache-first (1.2.3): the saved page
+                        // renders the moment it is read, while
+                        // the live load is still in flight; the
+                        // result assignment below replaces it.
+                        if (messages.isEmpty()) {
+                            messages = saved
+                            loading = false
+                        }
+                    },
+                )
             } catch (e: Exception) {
                 error = MailViewModel.friendlyError(e)
             } finally {
@@ -153,6 +167,19 @@ fun MessageListScreen(
     }
 
     LaunchedEffect(folder) { reload(force = false) }
+
+    // A list standing on its saved copy retries the live load
+    // once on a timer (1.2.3): before, it sat there until the
+    // owner happened to pull to refresh, so a brief network drop
+    // read as a permanently offline app. One shot only — the
+    // flag does not change on a repeated failure, so this effect
+    // does not re-fire; the next folder open tries again.
+    LaunchedEffect(viewModel.listFromCache) {
+        if (viewModel.listFromCache) {
+            delay(20_000)
+            if (viewModel.listFromCache) reload(force = true)
+        }
+    }
 
     val archivedLabel = stringResource(R.string.archived_snackbar)
     val trashedLabel = stringResource(R.string.deleted_snackbar)

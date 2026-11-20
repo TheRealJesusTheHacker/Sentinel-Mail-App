@@ -96,7 +96,11 @@ fun FolderListScreen(
     var dialogError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        if (viewModel.folders.isEmpty()) viewModel.loadFolders()
+        // Also reload when the tree on screen is the offline
+        // copy (1.2.3): arriving here with saved folders used to
+        // mean no load was ever attempted, so the offline state
+        // outlived the network problem that caused it.
+        if (viewModel.folders.isEmpty() || viewModel.offline) viewModel.loadFolders()
     }
 
     Scaffold(

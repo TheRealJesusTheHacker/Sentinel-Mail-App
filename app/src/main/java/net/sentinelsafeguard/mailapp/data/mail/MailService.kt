@@ -89,6 +89,17 @@ class MailService(
     private var cachedFolder: String? = null
     private var cachedSummaries: List<MailSummary> = emptyList()
 
+    /** The UID state of the recorded page (1.2.3, perf audit
+     * F3): the folder's UIDVALIDITY when the page was built, its
+     * highest UID, and the limit the page was built at. Together
+     * they are what lets the next open of the same folder refresh
+     * incrementally by UID instead of re-downloading the page.
+     * -1 = no page recorded. Any mutation invalidates them with
+     * the page itself (see [invalidateCache]). */
+    private var listValidity: Long = -1L
+    private var listMaxUid: Long = -1L
+    private var listLimit: Int = -1
+
     /** The INBOX state (UIDVALIDITY + highest UID) observed by
      * the most recent [listMessages] of the inbox on THIS service
      * instance, or -1 when this instance hasn't listed it. The
@@ -104,6 +115,9 @@ class MailService(
     fun clearCache() {
         cachedFolder = null
         cachedSummaries = emptyList()
+        listValidity = -1L
+        listMaxUid = -1L
+        listLimit = -1
         lastInboxValidity = -1L
         lastInboxMaxUid = -1L
         closeConnection()
@@ -328,6 +342,26 @@ class MailService(
             }
         }
 
+    /**
+     * One page of a folder's summaries, newest first.
+     *
+     * Two paths (1.2.3, perf audit F3): a FULL load fetches the
+     * newest [limit] envelopes in one batched FetchProfile round
+     * and records the folder's UIDVALIDITY + highest UID; a
+     * repeat open of the same folder at the same limit, with the
+     * validity unchanged, takes the INCREMENTAL path — it fetches
+     * full summaries only for UIDs above the recorded watermark
+     * (new arrivals; IMAP assigns UIDs strictly increasingly per
+     * folder, so nothing else can be new), plus one FLAGS-only
+     * batch for the page already in hand, whose flags are the
+     * only thing about it that can have changed. Rows the server
+     * no longer has drop out. A validity change, a different
+     * folder or limit, or [forceRefresh] (pull-to-refresh, the
+     * post-action reloads) takes the full path. Through 1.2.2
+     * every open either re-downloaded the whole page from
+     * scratch or — worse — returned the in-memory page without
+     * asking the server anything at all.
+     */
     suspend fun listMessages(
         username: String,
         password: String,
@@ -335,87 +369,228 @@ class MailService(
         limit: Int = 40,
         forceRefresh: Boolean = false,
     ): List<MailSummary> = withContext(Dispatchers.IO) {
-        if (!forceRefresh && cachedFolder == folderName && cachedSummaries.isNotEmpty()) {
-            return@withContext cachedSummaries
-        }
         withStore(username, password) { store ->
             val folder = store.getFolder(folderName)
             folder.open(Folder.READ_ONLY)
             try {
-                val total = folder.messageCount
-                if (total == 0) {
-                    if (folderName.equals("INBOX", ignoreCase = true)) {
-                        lastInboxValidity = (folder as jakarta.mail.UIDFolder).uidValidity
-                        lastInboxMaxUid = 0L
-                    }
-                    return@withStore emptyList()
-                }
-                val start = maxOf(1, total - limit + 1)
-                val messages = folder.getMessages(start, total)
-                val profile = FetchProfile().apply {
-                    add(FetchProfile.Item.ENVELOPE)
-                    add(FetchProfile.Item.FLAGS)
-                    add(FetchProfile.Item.CONTENT_INFO)
-                    // UIDs ride the same batch (1.2.3, perf audit
-                    // F7): without the item, the per-message
-                    // getUID below can trickle out as its own
-                    // FETCH per message on messages whose UID the
-                    // envelope response didn't carry.
-                    add(FetchProfile.Item.UID)
-                    // Threading headers (1.2.0): fetched with the
-                    // envelope so the list can group conversations
-                    // without opening individual messages.
-                    add("Message-ID")
-                    add("In-Reply-To")
-                    add("References")
-                }
-                folder.fetch(messages, profile)
                 val uidFolder = folder as jakarta.mail.UIDFolder
-                val summaries = messages.reversed().map { message ->
-                    MailSummary(
-                        uid = uidFolder.getUID(message),
-                        subject = message.subject ?: "(no subject)",
-                        from = formatAddresses(message.from),
-                        to = formatAddresses(message.allRecipients),
-                        dateText = formatDate(message.receivedDate ?: message.sentDate),
-                        unread = !message.isSet(Flags.Flag.SEEN),
-                        // NO body peek (1.2.3, perf audit F2):
-                        // through 1.2.2 this mapping opened the
-                        // first text part's stream per message —
-                        // the body was never in the batched fetch,
-                        // so each read was its own sequential IMAP
-                        // round trip, up to `limit` of them AFTER
-                        // the headers had already arrived, before
-                        // the list could render. Angus offers no
-                        // batched partial-body fetch to replace it
-                        // with, so list rows render from the header
-                        // batch alone and the snippet line (which
-                        // the row already hides when blank) stays
-                        // empty. Opening the message remains the
-                        // one place body text is fetched.
-                        snippet = "",
-                        starred = message.isSet(Flags.Flag.FLAGGED),
-                        hasAttachments = runCatching { structureHasAttachments(message) }
-                            .getOrDefault(false),
-                        folderName = folderName,
-                        messageId = runCatching { message.getHeader("Message-ID")?.firstOrNull() }
-                            .getOrNull(),
-                        inReplyTo = runCatching { message.getHeader("In-Reply-To")?.firstOrNull() }
-                            .getOrNull(),
-                        references = runCatching { message.getHeader("References")?.firstOrNull() }
-                            .getOrNull(),
-                    )
+                val incremental = !forceRefresh &&
+                    cachedFolder == folderName &&
+                    cachedSummaries.isNotEmpty() &&
+                    listLimit == limit &&
+                    listValidity >= 0L &&
+                    listValidity == uidFolder.uidValidity
+                if (incremental) {
+                    refreshPageIncrementally(folder, uidFolder, folderName, limit)
+                } else {
+                    loadNewestPage(folder, uidFolder, folderName, limit)
                 }
-                cachedFolder = folderName
-                cachedSummaries = summaries
-                if (folderName.equals("INBOX", ignoreCase = true)) {
-                    lastInboxValidity = uidFolder.uidValidity
-                    lastInboxMaxUid = summaries.firstOrNull()?.uid ?: 0L
-                }
-                summaries
             } finally {
                 folder.close(false)
             }
+        }
+    }
+
+    /** The batched header fetch both list paths share: envelope,
+     * flags, structure, and the threading headers — one round
+     * trip for the whole set, and NO body data (1.2.3, perf
+     * audit F2). UIDs are not a FetchProfile item in this stack
+     * (neither jakarta.mail.FetchProfile.Item nor Angus's
+     * FetchProfileItem offers one in 2.0.3/2.1.3, and a plain
+     * FETCH response does not carry them): the list paths get
+     * theirs from UID FETCH calls instead — see
+     * [newestPageByUid] and the incremental path, whose messages
+     * all arrive through getMessagesByUID with UIDs populated. */
+    private fun summaryProfile(): FetchProfile = FetchProfile().apply {
+        add(FetchProfile.Item.ENVELOPE)
+        add(FetchProfile.Item.FLAGS)
+        add(FetchProfile.Item.CONTENT_INFO)
+        // Threading headers (1.2.0): fetched with the envelope so
+        // the list can group conversations without opening
+        // individual messages.
+        add("Message-ID")
+        add("In-Reply-To")
+        add("References")
+    }
+
+    /** One message → its list row, from data the batched fetch
+     * already delivered. Nothing here may touch the network:
+     * through 1.2.2 this mapping opened the first text part's
+     * stream per message for a snippet peek — the body was never
+     * in the batch, so each read was its own sequential IMAP
+     * round trip, up to `limit` of them after the headers had
+     * arrived, before the list could render. Angus offers no
+     * batched partial-body fetch to replace it with, so rows
+     * render from the header batch alone and the snippet line
+     * (which the row already hides when blank) stays empty.
+     * Opening the message remains the one place body text is
+     * fetched. */
+    private fun summaryOf(
+        message: Message,
+        uidFolder: jakarta.mail.UIDFolder,
+        folderName: String,
+    ): MailSummary = MailSummary(
+        uid = uidFolder.getUID(message),
+        subject = message.subject ?: "(no subject)",
+        from = formatAddresses(message.from),
+        to = formatAddresses(message.allRecipients),
+        dateText = formatDate(message.receivedDate ?: message.sentDate),
+        unread = !message.isSet(Flags.Flag.SEEN),
+        snippet = "",
+        starred = message.isSet(Flags.Flag.FLAGGED),
+        hasAttachments = runCatching { structureHasAttachments(message) }
+            .getOrDefault(false),
+        folderName = folderName,
+        messageId = runCatching { message.getHeader("Message-ID")?.firstOrNull() }
+            .getOrNull(),
+        inReplyTo = runCatching { message.getHeader("In-Reply-To")?.firstOrNull() }
+            .getOrNull(),
+        references = runCatching { message.getHeader("References")?.firstOrNull() }
+            .getOrNull(),
+    )
+
+    /** Full list load: the newest [limit] messages, one batched
+     * header fetch, and the UID state recorded for the next
+     * open's incremental refresh. The folder is already open
+     * READ_ONLY. */
+    private fun loadNewestPage(
+        folder: Folder,
+        uidFolder: jakarta.mail.UIDFolder,
+        folderName: String,
+        limit: Int,
+    ): List<MailSummary> {
+        val total = folder.messageCount
+        if (total == 0) {
+            recordPageState(folderName, uidFolder.uidValidity, 0L, limit, emptyList())
+            return emptyList()
+        }
+        val page = newestPageByUid(folder, uidFolder, limit)
+        val messages = if (page.isNotEmpty()) {
+            page.toTypedArray()
+        } else {
+            // UID windowing unavailable (the SELECT answer
+            // carried no UIDNEXT — Dovecot always sends one):
+            // the pre-1.2.3 sequence window. Correct, just not
+            // UID-batched: the mapping's getUID may fetch singly.
+            val start = maxOf(1, total - limit + 1)
+            folder.getMessages(start, total)
+        }
+        folder.fetch(messages, summaryProfile())
+        val summaries = messages.reversed().map { summaryOf(it, uidFolder, folderName) }
+        recordPageState(
+            folderName, uidFolder.uidValidity,
+            summaries.firstOrNull()?.uid ?: 0L, limit, summaries,
+        )
+        return summaries
+    }
+
+    /** The newest [limit] messages of an open folder, chosen by
+     * UID (1.2.3, perf audit F7). The messages come from a UID
+     * FETCH, so every one's UID is already populated when the
+     * summary mapping asks for it — the alternative (a sequence
+     * window + getUID per message) can cost one FETCH (UID)
+     * round trip per message, since a plain FETCH response does
+     * not carry UIDs and this stack has no UID FetchProfile
+     * item. The UID range starts at twice the page size below
+     * UIDNEXT (the SELECT answer carries it) and widens ×4 while
+     * expunge gaps leave it short — one round trip in the normal
+     * case, where the newest UIDs are dense. Empty when UIDNEXT
+     * is unavailable; the caller falls back to the sequence
+     * window. */
+    private fun newestPageByUid(
+        folder: Folder,
+        uidFolder: jakarta.mail.UIDFolder,
+        limit: Int,
+    ): List<Message> {
+        val uidNext = runCatching { (folder as? IMAPFolder)?.uidNext ?: -1L }
+            .getOrDefault(-1L)
+        if (uidNext <= 1L) return emptyList()
+        var width = maxOf(limit.toLong() * 2, 32L)
+        while (true) {
+            val lo = maxOf(1L, uidNext - width)
+            val found = uidFolder.getMessagesByUID(lo, jakarta.mail.UIDFolder.LASTUID)
+            if (found.size >= limit || lo == 1L) return found.takeLast(limit)
+            width *= 4
+        }
+    }
+
+    /** Incremental refresh of the recorded page (see
+     * [listMessages]): full summaries only for UIDs above the
+     * watermark, one FLAGS batch for the page in hand, rows the
+     * server has since dropped removed. The folder is already
+     * open READ_ONLY and its UIDVALIDITY has already been
+     * matched against the recorded one. */
+    private fun refreshPageIncrementally(
+        folder: Folder,
+        uidFolder: jakarta.mail.UIDFolder,
+        folderName: String,
+        limit: Int,
+    ): List<MailSummary> {
+        val arrived = if (listMaxUid > 0L) {
+            uidFolder.getMessagesByUID(listMaxUid + 1, jakarta.mail.UIDFolder.LASTUID)
+        } else {
+            emptyArray()
+        }
+        val newSummaries = if (arrived.isNotEmpty()) {
+            folder.fetch(arrived, summaryProfile())
+            arrived.map { summaryOf(it, uidFolder, folderName) }
+        } else {
+            emptyList()
+        }
+        // The shown page, re-based on the server's word: one
+        // FLAGS batch says which rows still exist and how their
+        // read/star state moved since the page was built. (The
+        // UID-array lookup answers with a null slot for a UID
+        // the server no longer has — those rows simply fall out
+        // of liveFlags below and drop from the merged page.)
+        val shown = uidFolder.getMessagesByUID(
+            cachedSummaries.map { it.uid }.toLongArray(),
+        ).filterNotNull()
+        // (No UID item: these messages came from a UID lookup,
+        // so their UIDs are already populated.)
+        val flagsProfile = FetchProfile().apply {
+            add(FetchProfile.Item.FLAGS)
+        }
+        if (shown.isNotEmpty()) folder.fetch(shown.toTypedArray(), flagsProfile)
+        val liveFlags = HashMap<Long, Pair<Boolean, Boolean>>()
+        for (message in shown) {
+            liveFlags[uidFolder.getUID(message)] = Pair(
+                message.isSet(Flags.Flag.SEEN),
+                message.isSet(Flags.Flag.FLAGGED),
+            )
+        }
+        val refreshed = cachedSummaries.mapNotNull { summary ->
+            val flags = liveFlags[summary.uid] ?: return@mapNotNull null
+            summary.copy(unread = !flags.first, starred = flags.second)
+        }
+        val merged = (newSummaries + refreshed)
+            .distinctBy { it.uid }
+            .sortedByDescending { it.uid }
+            .take(limit)
+        recordPageState(
+            folderName, listValidity,
+            merged.firstOrNull()?.uid ?: 0L, limit, merged,
+        )
+        return merged
+    }
+
+    /** The recorded page + its UID watermark, and the INBOX
+     * high-water mark the notification baseline reads. */
+    private fun recordPageState(
+        folderName: String,
+        validity: Long,
+        maxUid: Long,
+        limit: Int,
+        summaries: List<MailSummary>,
+    ) {
+        cachedFolder = folderName
+        cachedSummaries = summaries
+        listValidity = validity
+        listMaxUid = maxUid
+        listLimit = limit
+        if (folderName.equals("INBOX", ignoreCase = true)) {
+            lastInboxValidity = validity
+            lastInboxMaxUid = maxUid
         }
     }
 
@@ -527,7 +702,13 @@ class MailService(
      * FetchProfile round — envelope, flags, and BODYSTRUCTURE —
      * so attachment flags on search rows are real (1.2.0/1.2.1
      * hardcoded them false and let every property read trickle
-     * out as its own round trip; audit findings D7/D8). */
+     * out as its own round trip; audit findings D7/D8). One
+     * residual (perf audit F7): the mapping's getUID can still
+     * fetch singly per found message — a sequence SEARCH result
+     * carries no UIDs, this stack has no UID FetchProfile item,
+     * and there is no public batch UID lookup keyed by sequence
+     * number. The list path (the hot path) is UID-batched via
+     * [newestPageByUid]; search keeps 1.2.2 behavior. */
     private fun searchOnFolder(
         store: Store,
         folderName: String,
@@ -545,9 +726,6 @@ class MailService(
                 add(FetchProfile.Item.ENVELOPE)
                 add(FetchProfile.Item.FLAGS)
                 add(FetchProfile.Item.CONTENT_INFO)
-                // UIDs in the batch, same reason as the list
-                // path (1.2.3, perf audit F7).
-                add(FetchProfile.Item.UID)
                 add("Message-ID")
             }
             folder.fetch(found.toTypedArray(), profile)
@@ -1216,6 +1394,9 @@ class MailService(
     private fun invalidateCache() {
         cachedFolder = null
         cachedSummaries = emptyList()
+        listValidity = -1L
+        listMaxUid = -1L
+        listLimit = -1
     }
 
     private fun formatAddresses(addresses: Array<out jakarta.mail.Address>?): String =

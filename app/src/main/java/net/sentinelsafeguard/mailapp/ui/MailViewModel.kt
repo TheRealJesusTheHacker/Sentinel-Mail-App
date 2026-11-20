@@ -176,6 +176,8 @@ class MailViewModel(
     }
 
     fun signOut() {
+        folderRetryJob?.cancel()
+        folderRetryJob = null
         service?.clearCache()
         cache.clearAll()
         accounts.signOut()
@@ -202,25 +204,59 @@ class MailViewModel(
         val acc = account ?: return
         foldersLoading = true
         foldersError = null
-        scope.launch {
-            try {
-                val fresh = requireService().listFolders(acc.address, acc.password)
-                folders = fresh
-                offline = false
-                cache.saveFolders(fresh)
-            } catch (e: Exception) {
-                val saved = cache.loadFolders()
-                if (!saved.isNullOrEmpty()) {
-                    // Offline: the saved tree stands in, labeled
-                    // by the screen's offline banner (foldersError
-                    // stays null — this is a state, not a failure).
-                    folders = saved
-                    offline = true
-                } else {
-                    foldersError = friendlyError(e)
-                }
-            } finally {
-                foldersLoading = false
+        scope.launch { refreshFolders(acc) }
+    }
+
+    /** One folder-tree load, shared by [loadFolders] and the
+     * offline retry chain. Success is the ONLY writer of
+     * offline = false on this surface, and it also cancels any
+     * pending retry — the flag can never latch (1.2.3): before,
+     * a failure set offline = true and nothing ever tried again
+     * on its own, so one dropped connection at app open left the
+     * offline banner up until the owner happened to force a
+     * reload — the app "just said offline all the time" even
+     * with the network long back. */
+    private suspend fun refreshFolders(acc: MailAccount) {
+        try {
+            val fresh = requireService().listFolders(acc.address, acc.password)
+            folders = fresh
+            offline = false
+            folderRetryJob?.cancel()
+            cache.saveFolders(fresh)
+        } catch (e: Exception) {
+            val saved = cache.loadFolders()
+            if (!saved.isNullOrEmpty()) {
+                // Offline: the saved tree stands in, labeled
+                // by the screen's offline banner (foldersError
+                // stays null — this is a state, not a failure).
+                folders = saved
+                offline = true
+                scheduleFolderRetry()
+            } else {
+                foldersError = friendlyError(e)
+            }
+        } finally {
+            foldersLoading = false
+        }
+    }
+
+    /** The pending offline retry chain for the folder tree
+     * (1.2.3): bounded — three attempts at 15s / 45s / 120s —
+     * after which the banner stays until a user action (open a
+     * folder, pull to refresh, reopen the app) tries again. At
+     * most one chain runs at a time; a success anywhere cancels
+     * it, as does sign-out. */
+    private var folderRetryJob: Job? = null
+
+    private fun scheduleFolderRetry() {
+        if (folderRetryJob?.isActive == true) return
+        val acc = account ?: return
+        folderRetryJob = scope.launch {
+            for (waitMs in longArrayOf(15_000L, 45_000L, 120_000L)) {
+                delay(waitMs)
+                if (!offline || account?.address != acc.address) return@launch
+                refreshFolders(acc)
+                if (!offline) return@launch
             }
         }
     }
@@ -231,19 +267,39 @@ class MailViewModel(
         if (offline) cache.savedAtMs(CachePolicy.Kind.FOLDERS, "tree") else 0L
 
     /**
-     * Network first; the encrypted cache answers when the
-     * network can't (and says so via [offline] + [cachedListAtMs]).
+     * Cache first, then the network (1.2.3, perf audit F3):
+     * when the encrypted cache holds this folder's page,
+     * [onCached] receives it BEFORE the network call, so the
+     * list renders immediately and the live page replaces it
+     * when it lands — the app is usable while it reconnects
+     * instead of sitting on a spinner behind an offline banner.
      * Every live page is written through to the cache and folded
-     * into the correspondent book.
+     * into the correspondent book; when the network can't
+     * answer, the saved page stands (and says so via
+     * [listFromCache] + [cachedListAtMs]). A live page also
+     * heals the folder tree's offline flag: [loadFolders] stays
+     * the flag's single writer, but a proven connection is what
+     * triggers its retry.
      */
-    suspend fun loadMessages(folder: String, forceRefresh: Boolean = false): List<MailSummary> {
+    suspend fun loadMessages(
+        folder: String,
+        forceRefresh: Boolean = false,
+        onCached: ((List<MailSummary>) -> Unit)? = null,
+    ): List<MailSummary> {
         val acc = requireAccount()
+        if (onCached != null) {
+            cache.loadSummaries(folder)?.let { saved ->
+                listFromCache = true
+                onCached(saved)
+            }
+        }
         return try {
             val fresh = requireService()
                 .listMessages(acc.address, acc.password, folder, forceRefresh = forceRefresh)
             cache.saveSummaries(folder, fresh)
             harvest(fresh)
             listFromCache = false
+            if (offline) loadFolders()
             if (folder.equals("INBOX", ignoreCase = true)) markInboxSeen()
             fresh
         } catch (e: Exception) {
