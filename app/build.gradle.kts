@@ -89,8 +89,20 @@ android {
         // only, mechanically derived from the approved master at
         // brand/sentinel-mail-icon-master.png; every in-app
         // company surface keeps the real Sentinel Safeguard logo.
-        versionCode = 5
-        versionName = "1.2.2"
+        // 1.2.3 (2026-11-20): the performance fix pass (audit
+        // ~/workspace/mail-app-perf-audit-2026-11-20) — ONE
+        // persistent IMAP connection per session instead of a
+        // connect/login/close per action; the message list renders
+        // from the batched header fetch alone (no per-message
+        // body peeks) and refreshes incrementally by UID; the
+        // disk cache renders first on open; bounded retry with
+        // backoff so one dropped connection no longer fails a
+        // load; unread counts via STATUS instead of opening every
+        // folder; and the offline state can no longer latch — it
+        // retries on a timer and clears the moment a connection
+        // succeeds. No behavior or UI changes beyond speed.
+        versionCode = 6
+        versionName = "1.2.3"
 
         buildConfigField("String", "MAIL_HOST", "\"mail.sentinelsafeguard.net\"")
     }
