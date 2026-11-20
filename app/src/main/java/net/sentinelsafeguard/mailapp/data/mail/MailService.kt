@@ -1,5 +1,6 @@
 package net.sentinelsafeguard.mailapp.data.mail
 
+import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.FetchProfile
 import jakarta.mail.Flags
 import jakarta.mail.Folder
@@ -25,6 +26,7 @@ import jakarta.mail.search.SubjectTerm
 import jakarta.activation.DataHandler
 import jakarta.mail.util.ByteArrayDataSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -125,7 +127,12 @@ class MailService(
 
     private fun imapSession(): Session {
         val props = Properties().apply {
-            put("mail.imap.connectiontimeout", "20000")
+            // 10s to establish (1.2.3, perf audit F4): with the
+            // connect retries in acquireStoreLocked, a dead path
+            // now fails over in seconds instead of hanging a full
+            // 20s before anything can retry. The 30s read timeout
+            // below is unchanged — a big fetch gets its time.
+            put("mail.imap.connectiontimeout", "10000")
             put("mail.imap.timeout", "30000")
             if (config.tlsRequired) {
                 put("mail.imap.ssl.enable", "true")
@@ -170,34 +177,64 @@ class MailService(
     private suspend fun <T> withStore(
         username: String,
         password: String,
+        retryOnDrop: Boolean = false,
         block: (Store) -> T,
     ): T = connectionMutex.withLock {
         val store = acquireStoreLocked(username, password)
         try {
-            block(store)
+            return@withLock block(store)
         } catch (e: Exception) {
             // A dead connection is dropped here, once, so no
             // later caller inherits it; the failure itself still
-            // surfaces to this caller unchanged.
-            if (isConnectionFailure(e)) dropStoreLocked(store)
+            // surfaces to this caller unchanged — unless this is
+            // a read that opted into the one retry below.
+            if (!isConnectionFailure(e)) throw e
+            dropStoreLocked(store)
+            if (!retryOnDrop) throw e
+        }
+        // Bounded retry (1.2.3, perf audit F4): a READ whose
+        // connection died mid-flight gets exactly one more run on
+        // a fresh connection, so one dropped connection no longer
+        // fails the whole load. Mutations never pass retryOnDrop:
+        // a write whose acknowledgement was lost must surface,
+        // not silently run twice.
+        val fresh = acquireStoreLocked(username, password)
+        try {
+            block(fresh)
+        } catch (e: Exception) {
+            if (isConnectionFailure(e)) dropStoreLocked(fresh)
             throw e
         }
     }
 
     /** The live shared store, connected on first use (or when
      * the account behind it changed). Caller holds
-     * [connectionMutex]. */
-    private fun acquireStoreLocked(username: String, password: String): Store {
+     * [connectionMutex]. A failed connect retries up to three
+     * attempts with a short backoff (1s, then 3s — perf audit
+     * F4), except a refused login, which no retry can fix and
+     * which surfaces at once. */
+    private suspend fun acquireStoreLocked(username: String, password: String): Store {
         val existing = sharedStore
         if (existing != null && sharedStoreUser == username && existing.isConnected) {
             return existing
         }
         if (existing != null) dropStoreLocked(existing)
-        val fresh = imapSession().getStore("imap")
-        fresh.connect(config.host, config.imapPort, username, password)
-        sharedStore = fresh
-        sharedStoreUser = username
-        return fresh
+        var lastFailure: Exception? = null
+        for (attempt in 0 until 3) {
+            if (attempt > 0) delay(if (attempt == 1) 1_000L else 3_000L)
+            try {
+                val fresh = imapSession().getStore("imap")
+                fresh.connect(config.host, config.imapPort, username, password)
+                sharedStore = fresh
+                sharedStoreUser = username
+                return fresh
+            } catch (e: AuthenticationFailedException) {
+                throw e
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+        }
+        throw lastFailure ?: IllegalStateException("Could not connect to the mail server.")
     }
 
     /** Forget [store] as the shared connection and close it. */
@@ -273,7 +310,7 @@ class MailService(
      */
     suspend fun listFolders(username: String, password: String): List<MailFolder> =
         withContext(Dispatchers.IO) {
-            withStore(username, password) { store ->
+            withStore(username, password, retryOnDrop = true) { store ->
                 val listed = store.defaultFolder.list("*")
                     .filter { it.exists() }
                 val raw = listed.map { folder ->
@@ -285,12 +322,17 @@ class MailService(
                     )
                 }
                 MailRules.dedupeFolders(raw).map { entry ->
+                    // Unread via STATUS, never SELECT (1.2.3,
+                    // perf audit F5): on an UNOPENED folder,
+                    // Angus answers unreadMessageCount with a
+                    // STATUS (UNSEEN) probe (verified against the
+                    // shipped 2.0.3 jar: checkExists + getStatus,
+                    // no open). Through 1.2.2 this block SELECTed
+                    // every folder in the tree one after another
+                    // just to count — N sequential SELECT/EXAMINE
+                    // round trips on the app's cold-start path.
                     val unread = runCatching {
-                        val folder = store.getFolder(entry.name)
-                        folder.open(Folder.READ_ONLY)
-                        val count = folder.unreadMessageCount
-                        folder.close(false)
-                        count
+                        store.getFolder(entry.name).unreadMessageCount
                     }.getOrDefault(0)
                     MailFolder(
                         name = entry.name,
@@ -325,7 +367,7 @@ class MailService(
             if (lastInboxValidity >= 0L) {
                 return@withContext Pair(lastInboxValidity, lastInboxMaxUid)
             }
-            withStore(username, password) { store ->
+            withStore(username, password, retryOnDrop = true) { store ->
                 val folder = store.getFolder("INBOX")
                 folder.open(Folder.READ_ONLY)
                 try {
@@ -369,7 +411,7 @@ class MailService(
         limit: Int = 40,
         forceRefresh: Boolean = false,
     ): List<MailSummary> = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             val folder = store.getFolder(folderName)
             folder.open(Folder.READ_ONLY)
             try {
@@ -600,7 +642,7 @@ class MailService(
         folderName: String,
         uid: Long,
     ): MailMessage = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             val folder = store.getFolder(folderName)
             folder.open(Folder.READ_WRITE)
             try {
@@ -656,7 +698,7 @@ class MailService(
         uid: Long,
         partIndex: String,
     ): ByteArray = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             val folder = store.getFolder(folderName)
             folder.open(Folder.READ_ONLY)
             try {
@@ -692,7 +734,7 @@ class MailService(
         limit: Int = 50,
         filter: SearchFilter = SearchFilter.ALL,
     ): List<MailSummary> = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             searchOnFolder(store, folderName, query, limit, filter)
         }
     }
@@ -784,7 +826,7 @@ class MailService(
         // 1.2.0 shape connected + logged in once per folder,
         // which on a real mailbox is dozens of TLS handshakes
         // standing between the user and their results.
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             for (name in folderNames) {
                 try {
                     perFolder += searchOnFolder(
@@ -872,7 +914,7 @@ class MailService(
     suspend fun quota(username: String, password: String): MailQuota? =
         withContext(Dispatchers.IO) {
             runCatching {
-                withStore(username, password) { store ->
+                withStore(username, password, retryOnDrop = true) { store ->
                     val folder = store.getFolder("INBOX")
                     folder.open(Folder.READ_ONLY)
                     try {
@@ -905,7 +947,7 @@ class MailService(
         folderName: String,
         uid: Long,
     ): Map<String, InlineImages.Part> = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             val folder = store.getFolder(folderName)
             folder.open(Folder.READ_ONLY)
             try {
@@ -945,7 +987,7 @@ class MailService(
         messageId: String,
     ): Long? = withContext(Dispatchers.IO) {
         runCatching {
-            withStore(username, password) { store ->
+            withStore(username, password, retryOnDrop = true) { store ->
                 val folder = store.getFolder(folderName)
                 if (!folder.exists()) return@withStore null
                 folder.open(Folder.READ_ONLY)
@@ -976,7 +1018,7 @@ class MailService(
         uid: Long,
     ): String? = withContext(Dispatchers.IO) {
         runCatching {
-            withStore(username, password) { store ->
+            withStore(username, password, retryOnDrop = true) { store ->
                 val folder = store.getFolder(folderName)
                 folder.open(Folder.READ_ONLY)
                 try {
@@ -1204,7 +1246,7 @@ class MailService(
         password: String,
         draftUid: Long,
     ): ComposeModel = withContext(Dispatchers.IO) {
-        withStore(username, password) { store ->
+        withStore(username, password, retryOnDrop = true) { store ->
             val drafts = store.getFolder(MailRules.draftsTarget())
             drafts.open(Folder.READ_ONLY)
             try {
