@@ -201,7 +201,6 @@
     <string name="lock_pin_hint">App PIN</string>
     <string name="lock_pin_wrong">That PIN isn\'t right.</string>
     <string name="lock_biometric">Use biometrics or device unlock</string>
-    <string name="lock_unlock_biometrics">Unlock with biometrics</string>
     <string name="lock_unlock_pin">Unlock with PIN</string>
     <string name="lock_body">Your mail stays on the server and your password stays in this phone\'s secure storage.</string>
     <string name="lock_biometric_unavailable">Biometrics aren\'t available on this device right now. Use your PIN.</string>

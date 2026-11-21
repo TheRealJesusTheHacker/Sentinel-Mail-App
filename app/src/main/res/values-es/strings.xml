@@ -200,7 +200,6 @@
     <string name="lock_pin_hint">PIN de la app</string>
     <string name="lock_pin_wrong">Ese PIN no es correcto.</string>
     <string name="lock_biometric">Usar biometría o el desbloqueo del dispositivo</string>
-    <string name="lock_unlock_biometrics">Desbloquear con biometría</string>
     <string name="lock_unlock_pin">Desbloquear con PIN</string>
     <string name="lock_body">Tu correo permanece en el servidor y tu contraseña permanece en el almacenamiento seguro de este teléfono.</string>
     <string name="lock_biometric_unavailable">La biometría no está disponible en este dispositivo ahora mismo. Usa tu PIN.</string>

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
@@ -326,10 +325,20 @@ fun PlatformNotificationsSection(viewModel: MailViewModel) {
 }
 
 /**
- * The lock screen's biometric / device-credential unlock button —
- * verbatim the pre-port LockScreen logic. Desktop's twin renders
- * nothing: the desktop lock is PIN only, and no row claims
- * otherwise.
+ * The lock screen's biometric / device-credential unlock —
+ * since 1.2.4 an AUTOMATIC prompt, per the estate standard
+ * (the Command App pattern the owner pointed at): when the
+ * lock screen appears and the device can authenticate, the
+ * system prompt is shown at once. There is no button to
+ * press first — the 1.0.0–1.2.3 "Unlock with biometrics"
+ * button is gone — and dismissing the prompt leaves the app
+ * PIN as the way in. The seam keeps its original name and
+ * signature (the desktop twin renders nothing: the desktop
+ * lock is PIN only, and no row claims otherwise) and renders
+ * nothing here either: it is an effect now, not a control.
+ * The decisions live in the pure [BiometricUnlockLogic];
+ * this seam only maps BiometricManager onto it and runs
+ * the prompt.
  */
 @Composable
 fun PlatformBiometricButton(
@@ -338,8 +347,8 @@ fun PlatformBiometricButton(
     setError: (String?) -> Unit,
 ) {
     val context = LocalContext.current
-    fun tryBiometric() {
-        val activity = context as? FragmentActivity ?: return
+    LaunchedEffect(Unit) {
+        val activity = context as? FragmentActivity ?: return@LaunchedEffect
         val manager = BiometricManager.from(context)
         val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             BiometricManager.Authenticators.BIOMETRIC_WEAK or
@@ -347,50 +356,66 @@ fun PlatformBiometricButton(
         } else {
             BiometricManager.Authenticators.BIOMETRIC_WEAK
         }
-        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            if (!hasPin) {
-                // No biometric and no PIN: let the PIN-less owner in
-                // rather than bricking the mailbox behind a lock
-                // with no key (the pre-port fallback, unchanged).
-                viewModel.unlock()
-            } else {
-                setError(context.getString(R.string.lock_biometric_unavailable))
-            }
-            return
+        val availability = if (
+            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        ) {
+            BiometricUnlockLogic.Availability.READY
+        } else {
+            BiometricUnlockLogic.Availability.NOT_READY
         }
-        val prompt = BiometricPrompt(
-            activity,
-            ContextCompat.getMainExecutor(context),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    viewModel.unlock()
-                }
+        when (BiometricUnlockLogic.onLockShown(availability, hasPin)) {
+            BiometricUnlockLogic.Decision.UNLOCK -> viewModel.unlock()
+            BiometricUnlockLogic.Decision.SHOW_UNAVAILABLE ->
+                setError(context.getString(R.string.lock_biometric_unavailable))
+            BiometricUnlockLogic.Decision.NOTHING -> Unit
+            BiometricUnlockLogic.Decision.SHOW_PROMPT -> {
+                val prompt = BiometricPrompt(
+                    activity,
+                    ContextCompat.getMainExecutor(context),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult,
+                        ) {
+                            viewModel.unlock()
+                        }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                    ) {
-                        setError(errString.toString())
+                        override fun onAuthenticationError(
+                            errorCode: Int,
+                            errString: CharSequence,
+                        ) {
+                            val dismissed =
+                                errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                            if (dismissed) {
+                                // Dismissed: the PIN field is the
+                                // way in — unless there is no PIN,
+                                // where the anti-brick rule in
+                                // BiometricUnlockLogic decides.
+                                if (BiometricUnlockLogic.onPromptDismissed(hasPin) ==
+                                    BiometricUnlockLogic.Decision.UNLOCK
+                                ) {
+                                    viewModel.unlock()
+                                }
+                            } else {
+                                setError(errString.toString())
+                            }
+                        }
+                    },
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(context.getString(R.string.lock_title))
+                    .setSubtitle(context.getString(R.string.lock_subtitle))
+                    .setAllowedAuthenticators(authenticators)
+                    .apply {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                            setNegativeButtonText(context.getString(R.string.lock_use_pin))
+                        }
                     }
-                }
-            },
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(context.getString(R.string.lock_title))
-            .setSubtitle(context.getString(R.string.lock_subtitle))
-            .setAllowedAuthenticators(authenticators)
-            .apply {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                    setNegativeButtonText(context.getString(R.string.lock_use_pin))
-                }
+                    .build()
+                prompt.authenticate(info)
             }
-            .build()
-        prompt.authenticate(info)
+        }
     }
-    Button(
-        onClick = { tryBiometric() },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.lock_unlock_biometrics)) }
 }
 
 /**

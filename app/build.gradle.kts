@@ -101,8 +101,17 @@ android {
         // folder; and the offline state can no longer latch — it
         // retries on a timer and clears the moment a connection
         // succeeds. No behavior or UI changes beyond speed.
-        versionCode = 6
-        versionName = "1.2.3"
+        // 1.2.4 (2026-11-20): the estate's automatic biometric
+        // standard (owner order, Command App pattern) reaches
+        // the app lock — when the lock screen appears and the
+        // device can authenticate, the system prompt shows on
+        // its own; the "Unlock with biometrics" button is
+        // gone. Dismissing the prompt leaves the app PIN as
+        // the way in, and the anti-brick fallbacks for a
+        // PIN-less lock are unchanged. The decisions live in
+        // the pure BiometricUnlockLogic; nothing else changes.
+        versionCode = 7
+        versionName = "1.2.4"
 
         buildConfigField("String", "MAIL_HOST", "\"mail.sentinelsafeguard.net\"")
     }
