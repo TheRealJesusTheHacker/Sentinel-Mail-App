@@ -121,7 +121,7 @@ fun rememberHapticTick(): () -> Unit = remember { {} }
 fun rememberPrimaryHaptic(): () -> Unit = remember { {} }
 
 @Composable
-fun appVersionName(): String = "1.0.2"
+fun appVersionName(): String = "1.0.3"
 
 @Composable
 fun appVersionCode(): Int = 1
@@ -477,7 +477,7 @@ private fun fetchImage(src: String): ImageBitmap? = runCatching {
         connectTimeout = 10_000
         readTimeout = 15_000
         instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "SentinelMailDesktop/1.0.2")
+        setRequestProperty("User-Agent", "SentinelMailDesktop/1.0.3")
     }
     val bytes = conn.inputStream.use { it.readBytes() }
     if (bytes.size > 10 * 1024 * 1024) {

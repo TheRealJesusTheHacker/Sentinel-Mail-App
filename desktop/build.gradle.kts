@@ -7,7 +7,7 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Sentinel Mail Desktop 1.0.2 — Compose Multiplatform port of the
+// Sentinel Mail Desktop 1.0.3 — Compose Multiplatform port of the
 // Android app. This module compiles the SHARED sources directly from
 // ../app/src/main/java (the whole mail engine — Eclipse Angus Mail is
 // pure JVM — plus every UI screen) and adds only the desktop platform
@@ -192,7 +192,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi)
             packageName = "sentinel-mail"
-            packageVersion = "1.0.2"
+            packageVersion = "1.0.3"
             description = "Sentinel Mail — direct IMAP/SMTP mail client for Sentinel Mail, from Sentinel Safeguard"
             vendor = "Sentinel Safeguard LLC"
             linux {
@@ -202,7 +202,13 @@ compose.desktop {
             }
             windows {
                 packageName = "Sentinel Mail"
-                iconFile.set(project.file("../brand/sentinel-mail-icon-master.png"))
+                // jpackage on Windows embeds an .ico — through
+                // 1.0.2 this pointed at the master PNG, which the
+                // Windows packaging silently could not use, so the
+                // shipped .exe carried NO icon (owner report,
+                // 2026-11-21). The .ico is generated from the same
+                // master (brand/sentinel-mail-icon.ico).
+                iconFile.set(project.file("../brand/sentinel-mail-icon.ico"))
                 dirChooser = true
                 menuGroup = "Sentinel Safeguard"
                 upgradeUuid = "c3d4e5f6-7a8b-4c5d-9e6f-2a3b4c5d6e7f"

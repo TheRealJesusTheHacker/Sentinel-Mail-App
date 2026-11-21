@@ -668,20 +668,43 @@ class MailViewModel(
 
     companion object {
         /** Server refusals and network failures, in plain words —
-         * never a stack trace, never a credential. */
+         * never a stack trace, never a credential.
+         *
+         * The mapping walks the whole cause chain (1.0.3): the
+         * mail stack wraps the real failure — a connect timeout
+         * arrives as a MessagingException whose CAUSE is the
+         * SocketTimeoutException, and its own message is the raw
+         * "Couldn't connect to host, port: …, timeout …" string.
+         * The old mapping looked only at the top exception, so
+         * exactly the most common failure (an unreachable server)
+         * fell through to the raw-text branch and was shown to
+         * the user verbatim (owner screenshot, 2026-11-21). Raw
+         * passthrough remains ONLY for messages nothing here
+         * recognizes as transport failures — those are the
+         * server's own words (a refused folder, a quota), which
+         * the user is meant to read. */
         fun friendlyError(e: Exception): String {
             val msg = e.message ?: ""
+            val chain = generateSequence(e as Throwable) { it.cause }.toList()
+            val chainText = chain.joinToString("\n") { it.message ?: "" }
             return when {
-                msg.contains("AUTHENTICATIONFAILED", ignoreCase = true) ||
-                    msg.contains("Invalid credentials", ignoreCase = true) ||
-                    msg.contains("authentication failed", ignoreCase = true) ->
+                chainText.contains("AUTHENTICATIONFAILED", ignoreCase = true) ||
+                    chainText.contains("Invalid credentials", ignoreCase = true) ||
+                    chainText.contains("authentication failed", ignoreCase = true) ->
                     "The mail server refused that address or password. Check both and try again."
-                msg.contains("pinning failure", ignoreCase = true) ->
+                chainText.contains("pinning failure", ignoreCase = true) ||
+                    chain.any { it is java.security.cert.CertificateException } ->
                     "The mail server's security certificate does not match the expected Sentinel Mail anchors. Nothing was sent. This needs attention before mail can be trusted."
-                e is java.net.UnknownHostException ->
+                chain.any { it is java.net.UnknownHostException } ->
                     "The mail server could not be reached (no connection, or the server name did not resolve)."
-                e is java.net.SocketTimeoutException ->
+                chain.any { it is java.net.ConnectException } ||
+                    chainText.contains("Couldn't connect to host", ignoreCase = true) ||
+                    chainText.contains("Connection refused", ignoreCase = true) ->
+                    "The mail server could not be reached. Check your connection and try again."
+                chain.any { it is java.net.SocketTimeoutException } ->
                     "The mail server took too long to answer. Try again in a moment."
+                chain.any { it is javax.net.ssl.SSLException } ->
+                    "A secure connection to the mail server could not be established. Nothing was sent. Try again in a moment."
                 msg.isNotBlank() -> msg
                 else -> "Something went wrong talking to the mail server. Try again."
             }

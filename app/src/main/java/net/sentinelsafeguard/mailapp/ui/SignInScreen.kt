@@ -2,20 +2,28 @@ package net.sentinelsafeguard.mailapp.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,9 +58,16 @@ fun SignInScreen(viewModel: MailViewModel) {
     var imapPort by remember { mutableStateOf("") }
     var smtpPort by remember { mutableStateOf("") }
 
+    // The form column is width-capped and centered (1.0.3): on a
+    // phone nothing changes (every phone is narrower than the
+    // cap), but on a desktop window the sign-in form now reads as
+    // the same composed form as the APK instead of sprawling
+    // edge to edge across a wide window.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
         Modifier
-            .fillMaxSize()
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
             .padding(24.dp)
             .verticalScroll(rememberScrollState())
             .errorShake(errorShakeTrigger),
@@ -131,8 +146,30 @@ fun SignInScreen(viewModel: MailViewModel) {
             }
         }
         if (error != null) {
+            // A designed error surface, not a bare red line
+            // (1.0.3): the estate error-container pairing, an
+            // icon, and the plain-language reason (friendlyError
+            // guarantees no raw exception text reaches here).
             Spacer(Modifier.height(10.dp))
-            Text(error!!, color = MaterialTheme.colorScheme.error)
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(error!!, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
         Spacer(Modifier.height(16.dp))
         Button(
@@ -171,5 +208,6 @@ fun SignInScreen(viewModel: MailViewModel) {
             color = SentinelMuted,
             style = MaterialTheme.typography.bodyMedium,
         )
+    }
     }
 }

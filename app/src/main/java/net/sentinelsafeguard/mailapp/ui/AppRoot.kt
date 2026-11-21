@@ -51,8 +51,26 @@ fun AppRoot(
     deepLinkUid: Long?,
     deepLinkNonce: Int,
     onDeepLinkConsumed: () -> Unit,
+    // An externally-requested compose session (desktop mailto:
+    // handling, 1.0.3): the platform entry parses the link into a
+    // ready ComposeModel and bumps the nonce. Android passes
+    // nothing (defaults) — its behavior is unchanged.
+    externalCompose: ComposeModel? = null,
+    externalComposeNonce: Int = 0,
+    onExternalComposeConsumed: () -> Unit = {},
 ) {
     PlatformLifecycleEffects(viewModel)
+
+    // Captured BEFORE the sign-in/lock early returns below, so a
+    // link that launched the app is not lost while the user signs
+    // in or unlocks: it is consumed once the mailbox is open.
+    var pendingExternalCompose by remember { mutableStateOf<ComposeModel?>(null) }
+    LaunchedEffect(externalComposeNonce) {
+        if (externalCompose != null) {
+            pendingExternalCompose = externalCompose
+            onExternalComposeConsumed()
+        }
+    }
     if (viewModel.account == null) {
         SignInScreen(viewModel)
         return
@@ -63,6 +81,14 @@ fun AppRoot(
     }
 
     var route by remember { mutableStateOf<Route>(Route.Folders) }
+
+    LaunchedEffect(pendingExternalCompose) {
+        val pending = pendingExternalCompose
+        if (pending != null) {
+            route = Route.Compose(ComposeInit.FromDraft(pending))
+            pendingExternalCompose = null
+        }
+    }
 
     LaunchedEffect(deepLinkNonce) {
         if (deepLinkFolder != null) {

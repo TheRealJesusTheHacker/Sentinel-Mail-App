@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
@@ -412,10 +413,28 @@ fun MessageListScreen(
                         }
                     }
                     error != null && shown.isEmpty() -> {
+                        // Error state (polished 1.0.3): a designed
+                        // state, not a bare line of red text — the
+                        // estate mark for "cannot reach the server",
+                        // the plain-language reason (friendlyError
+                        // guarantees it is never a raw exception),
+                        // and the retry, composed like the empty
+                        // states beside it.
                         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(error!!, color = MaterialTheme.colorScheme.error)
-                                Spacer(Modifier.height(14.dp))
+                                Icon(
+                                    Icons.Filled.CloudOff,
+                                    contentDescription = null,
+                                    tint = SentinelMuted,
+                                    modifier = Modifier.size(44.dp),
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                Text(
+                                    error!!,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
                                 Button(onClick = { loading = true; reload(force = true) }) {
                                     Text(stringResource(R.string.try_again))
                                 }
