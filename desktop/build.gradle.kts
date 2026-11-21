@@ -189,6 +189,15 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "net.sentinelsafeguard.mailapp.desktop.MainKt"
+        buildTypes.release.proguard {
+            // The audited rules set (Angus/JNA ServiceLoader keeps,
+            // coroutines Swing dispatcher rider, GraalVM dontwarn).
+            // Restored 2026-11-21 for 1.0.3 — the file shipped at
+            // 1.0.0-1.0.2 but was missing from this tree; without
+            // it the release pass aborts and the ServiceLoader
+            // surfaces get shrunk away (the 1.0.1 defect class).
+            configurationFiles.from("proguard-rules.pro")
+        }
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi)
             packageName = "sentinel-mail"
