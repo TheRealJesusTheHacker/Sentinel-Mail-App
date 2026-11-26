@@ -35,10 +35,10 @@ class TlsPinningTest {
     /** The chain mail.sentinelsafeguard.net presents: leaf, YE2,
      *  Root YE, ISRG Root X2. */
     private fun serverChain(): Array<X509Certificate> = arrayOf(
-        cert("/server-leaf.pem"),
-        cert("/server-intermediate.pem"),
-        cert("/server-root.pem"),
-        cert("/server-extra.pem"),
+        cert("/server-leaf-sample.pem"),
+        cert("/server-intermediate-sample.pem"),
+        cert("/server-root-sample.pem"),
+        cert("/server-extra-sample.pem"),
     )
 
     private val acceptAll = object : X509TrustManager {
