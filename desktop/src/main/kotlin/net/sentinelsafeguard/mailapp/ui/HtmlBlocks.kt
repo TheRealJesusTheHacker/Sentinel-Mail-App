@@ -353,6 +353,14 @@ object HtmlBlocks {
 
         private val stack = mutableListOf<Frame>()
         private var pendingSpace = false
+        // The style/href in effect where the pending space was
+        // SEEN. A collapsed space belongs to the context it was
+        // written in: flushing it under the NEXT span's style
+        // would pull the separator space into that span — for a
+        // link, the URL annotation would cover " our site"
+        // instead of exactly the link text.
+        private var pendingSpaceStyle = SpanStyle()
+        private var pendingSpaceHref: String? = null
         private var atLineStart = true
 
         fun text(raw: String) {
@@ -365,11 +373,16 @@ object HtmlBlocks {
                         pendingSpace = false
                     }
                     ch.isWhitespace() -> {
-                        if (!atLineStart) pendingSpace = true
+                        if (!atLineStart && !pendingSpace) {
+                            pendingSpace = true
+                            val (style, href) = styleAndHref()
+                            pendingSpaceStyle = style
+                            pendingSpaceHref = href
+                        }
                     }
                     else -> {
                         if (pendingSpace) {
-                            appendStyled(" ")
+                            appendSegment(" ", pendingSpaceStyle, pendingSpaceHref)
                             pendingSpace = false
                         }
                         appendStyled(ch.toString())
@@ -383,7 +396,7 @@ object HtmlBlocks {
 
         private val segments = mutableListOf<Segment>()
 
-        private fun appendStyled(s: String) {
+        private fun styleAndHref(): Pair<SpanStyle, String?> {
             var style = SpanStyle()
             var href: String? = null
             for (frame in stack) {
@@ -404,6 +417,15 @@ object HtmlBlocks {
                     }
                 }
             }
+            return style to href
+        }
+
+        private fun appendStyled(s: String) {
+            val (style, href) = styleAndHref()
+            appendSegment(s, style, href)
+        }
+
+        private fun appendSegment(s: String, style: SpanStyle, href: String?) {
             val last = segments.lastOrNull()
             if (last != null && last.style == style && last.href == href) {
                 segments[segments.size - 1] = Segment(last.text + s, style, href)
