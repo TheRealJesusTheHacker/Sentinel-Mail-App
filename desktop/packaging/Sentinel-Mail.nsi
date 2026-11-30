@@ -1,4 +1,4 @@
-; Sentinel Mail Desktop 1.0.3 — NSIS installer (Wine-route build)
+; Sentinel Mail Desktop 1.1.0 — NSIS installer (Wine-route build)
 ; Wraps the VERIFIED jpackage app-image (built by the Windows
 ; Temurin JDK's jpackage under Wine) with proper Windows install
 ; semantics: per-machine install into Program Files, Start Menu
@@ -28,10 +28,10 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !define APPNAME "Sentinel Mail"
-!define APPVERSION "1.0.3"
+!define APPVERSION "1.1.0"
 !define VENDOR "Sentinel Safeguard LLC"
 ; The Compose/jpackage upgrade UUID from desktop/build.gradle.kts —
-; kept identical so Windows sees 1.0.3 as the same product line
+; kept identical so Windows sees 1.1.0 as the same product line
 ; as the 1.0.x installs it supersedes.
 !define UPGRADE_UUID "c3d4e5f6-7a8b-4c5d-9e6f-2a3b4c5d6e7f"
 !ifndef SRCIMG
@@ -42,18 +42,18 @@ SetCompressorDictSize 64
 !endif
 
 Name "${APPNAME}"
-OutFile "Sentinel-Mail-Desktop-1.0.3.exe"
+OutFile "Sentinel-Mail-Desktop-1.1.0.exe"
 InstallDir "$PROGRAMFILES64\Sentinel Mail"
 InstallDirRegKey HKLM "Software\Sentinel Safeguard\Sentinel Mail" "InstallDir"
 Icon "${ICONFILE}"
 UninstallIcon "${ICONFILE}"
 
-VIProductVersion "1.0.3.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "Sentinel Mail"
 VIAddVersionKey "CompanyName" "Sentinel Safeguard LLC"
 VIAddVersionKey "FileDescription" "Sentinel Mail - direct IMAP/SMTP mail client from Sentinel Safeguard LLC"
-VIAddVersionKey "FileVersion" "1.0.3.0"
-VIAddVersionKey "ProductVersion" "1.0.3"
+VIAddVersionKey "FileVersion" "1.1.0.0"
+VIAddVersionKey "ProductVersion" "1.1.0"
 VIAddVersionKey "LegalCopyright" "Sentinel Safeguard LLC"
 
 Page directory
