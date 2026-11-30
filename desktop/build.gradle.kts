@@ -88,6 +88,13 @@ sourceSets {
             // shaping, link policy, folder labeling, and the HTML
             // sanitizer both renderers consume.
             srcDir("../app/src/test/java/net/sentinelsafeguard/mailapp")
+            // Include patterns are relative to EACH srcDir root:
+            // the bare names select the shared tests under the
+            // mailapp package dir added above; the net/** names
+            // select this module's OWN tests (TlsPinning,
+            // HtmlBlocks, MailtoLink) under src/test/kotlin.
+            // Without the net/** entries the include list silently
+            // filters the desktop-native tests out of the suite.
             include(
                 "CrashCaptureTest.kt",
                 "IdleLogicTest.kt",
@@ -96,6 +103,9 @@ sourceSets {
                 "WebMailLinksTest.kt",
                 "MailRulesTest.kt",
                 "HtmlSanitizerTest.kt",
+                "net/sentinelsafeguard/mailapp/TlsPinningTest.kt",
+                "net/sentinelsafeguard/mailapp/HtmlBlocksTest.kt",
+                "net/sentinelsafeguard/mailapp/MailtoLinkTest.kt",
             )
         }
     }
