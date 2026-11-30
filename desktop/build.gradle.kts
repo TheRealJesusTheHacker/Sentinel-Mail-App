@@ -7,7 +7,7 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Sentinel Mail Desktop 1.0.3 — Compose Multiplatform port of the
+// Sentinel Mail Desktop 1.1.0 — Compose Multiplatform port of the
 // Android app. This module compiles the SHARED sources directly from
 // ../app/src/main/java (the whole mail engine — Eclipse Angus Mail is
 // pure JVM — plus every UI screen) and adds only the desktop platform
@@ -16,15 +16,25 @@ plugins {
 // untouched by this file. See desktop/README.md.
 // ---------------------------------------------------------------------------
 
+/** The desktop release's own version line (Android's is in
+ * app/build.gradle.kts). [desktopVersionCode] is this edition's
+ * monotonic build counter — 1.0.3 was 1 — surfaced through the
+ * generated DesktopBuildInfo so no source file hardcodes it. */
+val desktopVersionName = "1.1.0"
+val desktopVersionCode = 2
+
 val sharedUiAndData = listOf(
     "config/CertificatePins.kt",
     "config/MailConfig.kt",
     "data/AppStores.kt",
     "data/AccountRepository.kt",
+    "data/CrashCapture.kt",
+    "data/UpdateCheck.kt",
     "data/cache/CacheJson.kt",
     "data/cache/CachePolicy.kt",
     "data/mail/AddressBook.kt",
     "data/mail/HtmlSanitizer.kt",
+    "data/mail/IdleLogic.kt",
     "data/mail/ImagePolicy.kt",
     "data/mail/InlineImages.kt",
     "data/mail/MailModels.kt",
@@ -32,12 +42,14 @@ val sharedUiAndData = listOf(
     "data/mail/MailService.kt",
     "data/mail/MailText.kt",
     "data/mail/MailTls.kt",
+    "data/mail/NewMailNotice.kt",
     "data/mail/RecentSearches.kt",
     "data/mail/SearchMerge.kt",
     "data/mail/SignatureText.kt",
     "data/mail/SnoozeLogic.kt",
     "data/mail/SpkiPinningTrustManager.kt",
     "data/mail/Threading.kt",
+    "data/mail/WebMailLinks.kt",
     "notify/SnoozeProcessor.kt",
     "ui/AppRoot.kt",
     "ui/ComposeScreen.kt",
@@ -68,7 +80,55 @@ sourceSets {
             include(sharedUiAndData + "net/sentinelsafeguard/mailapp/**/*.kt")
         }
     }
+    test {
+        kotlin {
+            // The desktop suite also runs the pure shared tests
+            // for the logic this edition ships (1.1.0): crash
+            // capture, IDLE decisions, the update check, notice
+            // shaping, link policy, folder labeling, and the HTML
+            // sanitizer both renderers consume.
+            srcDir("../app/src/test/java/net/sentinelsafeguard/mailapp")
+            include(
+                "CrashCaptureTest.kt",
+                "IdleLogicTest.kt",
+                "UpdateCheckTest.kt",
+                "NewMailNoticeTest.kt",
+                "WebMailLinksTest.kt",
+                "MailRulesTest.kt",
+                "HtmlSanitizerTest.kt",
+            )
+        }
+    }
 }
+
+// --- Generated DesktopBuildInfo (1.1.0) ---
+// The desktop version used to be a hardcoded string in
+// Platform.kt ("1.0.3") plus a hardcoded code of 1 — the About
+// screen could (and did) drift from the shipped package. The
+// version now lives ONLY in this build file (desktopVersionName
+// above, which also feeds nativeDistributions.packageVersion)
+// and reaches the code through this generated object.
+val generateDesktopBuildInfo = tasks.register("generateDesktopBuildInfo") {
+    val outDir = layout.buildDirectory.dir("generated/buildInfo")
+    inputs.property("versionName", desktopVersionName)
+    inputs.property("versionCode", desktopVersionCode)
+    outputs.dir(outDir)
+    doLast {
+        val out = outDir.get().dir("net/sentinelsafeguard/mailapp")
+            .file("DesktopBuildInfo.kt").asFile
+        out.parentFile.mkdirs()
+        out.writeText(buildString {
+            appendLine("package net.sentinelsafeguard.mailapp")
+            appendLine()
+            appendLine("// GENERATED from desktop/build.gradle.kts — do not edit.")
+            appendLine("object DesktopBuildInfo {")
+            appendLine("    const val VERSION_NAME: String = \"$desktopVersionName\"")
+            appendLine("    const val VERSION_CODE: Int = $desktopVersionCode")
+            appendLine("}")
+        })
+    }
+}
+sourceSets.main.get().kotlin.srcDir(generateDesktopBuildInfo.map { it.outputs.files })
 
 // --- Generated R + string tables, from the SAME strings.xml files ---
 // The desktop R class carries the same key->id shape the shared UI
@@ -201,7 +261,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi)
             packageName = "sentinel-mail"
-            packageVersion = "1.0.3"
+            packageVersion = desktopVersionName
             description = "Sentinel Mail — direct IMAP/SMTP mail client for Sentinel Mail, from Sentinel Safeguard"
             vendor = "Sentinel Safeguard LLC"
             linux {

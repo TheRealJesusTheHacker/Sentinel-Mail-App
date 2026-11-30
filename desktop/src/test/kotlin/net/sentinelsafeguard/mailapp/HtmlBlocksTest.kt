@@ -103,4 +103,67 @@ class HtmlBlocksTest {
         val blocks = HtmlBlocks.parse("<p>Fish &amp; Chips &lt;3</p>")
         assertEquals("Fish & Chips <3", (blocks.single() as HtmlBlock.Paragraph).text.text)
     }
+
+    // ---- links (1.1.0): live, styled, copyable ----
+
+    @Test
+    fun linkCarriesItsHrefAsAnnotationEvenWhenTextDiffers() {
+        // The right-click "Copy link address" reads THIS
+        // annotation — the real URL, not the visible text.
+        val blocks = HtmlBlocks.parse(
+            HtmlSanitizer.sanitize(
+                "<p>See <a href=\"https://example.com/report\">our site</a> now</p>",
+            ),
+        )
+        val para = blocks.single() as HtmlBlock.Paragraph
+        assertEquals("See our site now", para.text.text)
+        val urls = para.text.getStringAnnotations("URL", 0, para.text.length)
+        assertEquals(1, urls.size)
+        assertEquals("https://example.com/report", urls[0].item)
+        // The annotation covers exactly the link text's range.
+        assertEquals("our site", para.text.text.substring(urls[0].start, urls[0].end))
+    }
+
+    @Test
+    fun linkSpansAreStyledAsLinks() {
+        val blocks = HtmlBlocks.parse(
+            "<p><a href=\"https://example.com\">example</a></p>",
+        )
+        val para = blocks.single() as HtmlBlock.Paragraph
+        val linkStyle = para.text.spanStyles.single { it.start == 0 }
+        assertEquals(
+            net.sentinelsafeguard.mailapp.ui.theme.SentinelGreen,
+            linkStyle.item.color,
+        )
+        assertEquals(
+            androidx.compose.ui.text.style.TextDecoration.Underline,
+            linkStyle.item.textDecoration,
+        )
+    }
+
+    @Test
+    fun mailtoLinksAreLiveToo() {
+        val blocks = HtmlBlocks.parse(
+            HtmlSanitizer.sanitize("<p><a href=\"mailto:help@example.com\">write us</a></p>"),
+        )
+        val para = blocks.single() as HtmlBlock.Paragraph
+        assertEquals(
+            "mailto:help@example.com",
+            para.text.getStringAnnotations("URL", 0, para.text.length).single().item,
+        )
+    }
+
+    @Test
+    fun remoteImageIsABlockTheRendererCanRefuseToLoad() {
+        // The model hands the renderer the remote src as an
+        // ImageBlock; the renderer's policy (placeholder until
+        // the reader loads images for this message) is what
+        // blocks it — the bytes are never inlined by the model.
+        val blocks = HtmlBlocks.parse(
+            HtmlSanitizer.sanitize("<p>Hi</p><img src=\"https://tracker.example/p.png\" alt=\"ad\">"),
+        )
+        val image = blocks.filterIsInstance<HtmlBlock.ImageBlock>().single()
+        assertEquals("https://tracker.example/p.png", image.src)
+        assertFalse(image.src.startsWith("data:"))
+    }
 }

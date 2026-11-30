@@ -82,6 +82,11 @@ class MainActivity : FragmentActivity() {
             viewModel.lockNow()
         }
         backgroundedAtMillis = 0L
+        // IDLE push (1.3.0): every app start re-syncs the watcher
+        // service with the saved gates (signed in + push on +
+        // notifications on) — starts it when it should run, stops
+        // it when it should not.
+        net.sentinelsafeguard.mailapp.notify.IdleService.sync(this)
     }
 
     companion object {

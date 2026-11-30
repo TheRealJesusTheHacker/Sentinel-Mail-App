@@ -9,7 +9,7 @@
 <resources>
     <string name="app_name">Sentinel Mail</string>
     <string name="notification_channel_new_mail">New mail</string>
-    <string name="notification_channel_new_mail_desc">Checks your mailbox on a schedule you choose and announces what arrived. Scheduled checks, not push.</string>
+    <string name="notification_channel_new_mail_desc">Announces new mail — as it arrives with push on, or when a scheduled check finds it.</string>
 
     <!-- common -->
     <string name="try_again">Try again</string>
@@ -34,7 +34,7 @@
 
     <!-- notifications permission explainer -->
     <string name="notify_explainer_title">Know when mail arrives</string>
-    <string name="notify_explainer_body">Sentinel Mail checks your inbox on the schedule you set in Settings and can announce new mail. Android needs your permission to show those announcements. Nothing is sent anywhere — the check runs from this phone to your mail server.</string>
+    <string name="notify_explainer_body">Sentinel Mail can announce new mail — as it arrives, or on the schedule you set in Settings. Android needs your permission to show those announcements. Nothing is sent anywhere — the app talks from this phone to your mail server.</string>
     <string name="notify_explainer_allow">Allow notifications</string>
     <string name="notify_explainer_not_now">Not now</string>
 
@@ -147,7 +147,7 @@
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_on">On</string>
     <string name="settings_notifications_off">Off</string>
-    <string name="settings_notifications_explainer">Announce new mail when a scheduled check finds it.</string>
+    <string name="settings_notifications_explainer">Announce new mail — as it arrives with push on, or when a scheduled check finds it.</string>
     <string name="settings_permission_missing">Android has not granted notification permission, so announcements can\'t show even with this on.</string>
     <string name="settings_permission_grant">Grant permission</string>
     <string name="settings_checks">New-mail checks</string>
@@ -209,7 +209,7 @@
 
     <!-- settings prose -->
     <string name="settings_account_line">Connected directly to mail.sentinelsafeguard.net (IMAP 993, submission 587). Your password lives only in this phone\'s secure storage.</string>
-    <string name="settings_checks_explainer">Sentinel Mail checks the server on a timer and lets you know when new mail arrives. It is periodic checking — mail is not pushed to the phone.</string>
+    <string name="settings_checks_explainer">The scheduled check is the backup rhythm: it asks the server on a timer and announces what arrived since the last look. With push on, most mail is announced as it arrives and this timer is the safety net.</string>
     <string name="settings_checks_hour">Every hour</string>
     <string name="settings_checks_manual_long">Manual only — check when you open a folder</string>
     <string name="settings_lock_line">Lock Sentinel Mail</string>
@@ -295,10 +295,34 @@
     <!-- Desktop edition (1.0.0 desktop port): platform-worded copy, both locales. -->
     <string name="lock_body_desktop">Your mail stays on the server and your password stays in this computer\'s protected storage.</string>
     <string name="settings_lock_explainer_desktop">Ask for your app PIN when the app comes back after about five minutes away.</string>
-    <string name="desktop_notifications_body">This desktop edition does not post system notifications. While the app is open, new mail shows in the folder list\'s unread counts; while it is closed, nothing is checked.</string>
+    <string name="desktop_notifications_body">New mail posts a system notification while the app is open. While it is closed, nothing is checked and nothing is announced.</string>
     <string name="desktop_checks_note">On desktop, new-mail checks and snooze returns run only while Sentinel Mail is open — nothing runs while the app is closed.</string>
     <string name="about_storage_os">Your account password is protected by this operating system\'s key storage.</string>
     <string name="about_storage_fallback">OS key storage is unavailable on this machine — credentials are encrypted with a key stored in a permissions-locked file in your config folder.</string>
     <string name="settings_reduce_motion">Reduce motion</string>
     <string name="settings_reduce_motion_body">Calms the app\'s animations on this computer.</string>
+    <string name="notification_channel_push">Instant mail alerts</string>
+    <string name="notification_channel_push_desc">The quiet ongoing notice shown while the app listens for new mail as it arrives.</string>
+    <string name="push_ongoing_text">Listening for new mail</string>
+    <string name="settings_push">Instant alerts (push)</string>
+    <string name="settings_push_explainer">Announce mail as it arrives: the app keeps a connection to the server open and hears about new mail right away. Uses a little more battery; the scheduled check stays on as a backup.</string>
+    <string name="desktop_push_explainer">While the app is open, it keeps a connection to the server and hears about new mail right away. Off: the interval check below is the rhythm instead.</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_diagnostics_none">No crash has been recorded on this device.</string>
+    <string name="settings_diagnostics_explainer">The last crash this app recorded, kept only on this device — nothing is ever sent anywhere. Share it only with someone you trust to look at it.</string>
+    <string name="settings_diagnostics_share">Share report</string>
+    <string name="settings_diagnostics_save">Save report</string>
+    <string name="settings_diagnostics_clear">Clear report</string>
+    <string name="settings_updates">Updates</string>
+    <string name="settings_updates_never">Not checked yet this session.</string>
+    <string name="settings_updates_available">Version %1$s is available — get it from the products page.</string>
+    <string name="settings_updates_current">This is the newest version the site offers.</string>
+    <string name="settings_updates_no_signal">The site feed tracks the Android edition, so this edition checks the products page for its newest build.</string>
+    <string name="settings_updates_failed">The check could not reach the site. Try again later.</string>
+    <string name="settings_updates_check">Check now</string>
+    <string name="settings_updates_checking">Checking…</string>
+    <string name="settings_updates_open_products">Open products page</string>
+    <string name="read_link_title">Link</string>
+    <string name="read_link_open">Open link</string>
+    <string name="read_link_copy">Copy link address</string>
 </resources>

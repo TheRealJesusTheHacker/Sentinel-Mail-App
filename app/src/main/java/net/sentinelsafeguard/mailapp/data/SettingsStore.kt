@@ -55,6 +55,13 @@ class SettingsStore(context: Context) : SettingsStoreApi {
         get() = prefs.getBoolean(KEY_NOTIFY_ASKED, false)
         set(value) = prefs.edit().putBoolean(KEY_NOTIFY_ASKED, value).apply()
 
+    /** IMAP IDLE push (1.3.0): the foreground watcher service
+     * runs only while this is on (and notifications are on) —
+     * see IdleLogic.shouldRun. Default on. */
+    override var pushEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PUSH, true)
+        set(value) = prefs.edit().putBoolean(KEY_PUSH, value).apply()
+
     /** Undo-send grace window in seconds; 0 = send immediately. */
     override var undoSendSeconds: Int
         get() = prefs.getInt(KEY_UNDO_SEND, DEFAULT_UNDO_SEND_SECONDS)
@@ -101,6 +108,7 @@ class SettingsStore(context: Context) : SettingsStoreApi {
         private const val KEY_LAST_UIDV = "last_seen_inbox_uidvalidity"
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
         private const val KEY_NOTIFY_ASKED = "notification_permission_asked"
+        private const val KEY_PUSH = "push_enabled"
         private const val KEY_UNDO_SEND = "undo_send_seconds"
         private const val KEY_SIG_PERSONAL = "signature_personal"
         private const val KEY_SIG_SHARED = "signature_shared"

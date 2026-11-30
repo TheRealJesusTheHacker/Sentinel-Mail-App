@@ -58,6 +58,8 @@ import net.sentinelsafeguard.mailapp.data.mail.MailRules
 import net.sentinelsafeguard.mailapp.data.mail.MailText
 import net.sentinelsafeguard.mailapp.data.mail.SignatureText
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelMuted
+import net.sentinelsafeguard.mailapp.ui.theme.SentinelShapes
+import net.sentinelsafeguard.mailapp.ui.theme.sentinelGlass
 
 /** The server's own ceiling (EHLO SIZE 26214400) — attachments are
  * capped to it here so a send is never refused for size. */
@@ -334,11 +336,18 @@ fun ComposeScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             val identity = MailRules.identityForFolder(fromFolder, ownAddress)
+            // The identity pill (1.3.0 elevation): who this
+            // message sends AS, in glass — the composer's
+            // letterhead, and one more place where the account
+            // behind the screen is labeled, not implied.
             Text(
                 stringResource(R.string.compose_sending_as, identity),
-                color = SentinelMuted,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(vertical = 8.dp),
+                modifier = Modifier
+                    .padding(vertical = 8.dp)
+                    .sentinelGlass(SentinelShapes.small)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             )
             AddressField(
                 value = model.to,

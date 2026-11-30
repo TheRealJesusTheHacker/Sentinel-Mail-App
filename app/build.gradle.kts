@@ -110,8 +110,22 @@ android {
         // the way in, and the anti-brick fallbacks for a
         // PIN-less lock are unchanged. The decisions live in
         // the pure BiometricUnlockLogic; nothing else changes.
-        versionCode = 7
-        versionName = "1.2.4"
+        // 1.3.0 (2026-11-30): THE PREMIUM RELEASE (program
+        // record ~/workspace/mail-premium-2026-11-30) — IMAP
+        // IDLE push (a foreground watcher service on its own
+        // connection; the periodic check remains the fallback),
+        // dual-layer crash capture with an in-app Diagnostics
+        // surface (never uploaded), an in-app update check
+        // against the site versions feed (hand-off only, no
+        // self-install), HTML mail opens formatted by default
+        // with visibly live links that open externally and a
+        // long-press link menu that copies the real URL, folder
+        // labels that can no longer collide (nested role folders
+        // keep their parent; every row shows its server path),
+        // the emerald premium elevation pass, and the
+        // accessibility sweep. Desktop twin: 1.1.0.
+        versionCode = 8
+        versionName = "1.3.0"
 
         buildConfigField("String", "MAIL_HOST", "\"mail.sentinelsafeguard.net\"")
     }

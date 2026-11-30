@@ -99,4 +99,50 @@ class MailRulesTest {
         assertFalse(MailRules.isDraftsFolder("INBOX"))
         assertFalse(MailRules.isDraftsFolder("Sent"))
     }
+
+    // ---- display labels (1.3.0 identity rule) ----
+    // Every row must say whose and which mailbox it is: shared
+    // folders carry their owner, top-level working folders read
+    // as their role, and a role folder nested under a parent
+    // keeps the parent in its label — two different mailboxes
+    // can never render as the same bare word.
+
+    @Test
+    fun topLevelWorkingFoldersReadAsTheirRole() {
+        assertEquals("Inbox", MailRules.displayName("INBOX"))
+        assertEquals("Sent", MailRules.displayName("INBOX.Sent"))
+        assertEquals("Drafts", MailRules.displayName("INBOX.Drafts"))
+        assertEquals("Archive", MailRules.displayName("Archive"))
+        assertEquals("Trash", MailRules.displayName("INBOX.Trash"))
+    }
+
+    @Test
+    fun nestedRoleFoldersKeepTheirParent() {
+        assertEquals("Work / Archive", MailRules.displayName("INBOX.Work.Archive"))
+        assertEquals("Projects / Inbox", MailRules.displayName("INBOX.Projects.Inbox"))
+        assertEquals(
+            "Clients / 2026 / Sent",
+            MailRules.displayName("INBOX.Clients.2026.Sent"),
+        )
+    }
+
+    @Test
+    fun noTwoDifferentMailboxesShareALabel() {
+        val names = listOf(
+            "INBOX", "INBOX.Sent", "INBOX.Work.Archive", "Archive",
+            "INBOX.Projects.Inbox", "INBOX.Projects.Sent",
+            "Shared.sentinel.INBOX", "Shared.sentinel.Archive",
+        )
+        val labels = names.map { MailRules.displayName(it) }
+        assertEquals(names.size, labels.distinct().size)
+    }
+
+    @Test
+    fun sharedFoldersCarryTheirOwner() {
+        assertEquals("Sentinel · Inbox", MailRules.displayName("Shared.sentinel.INBOX"))
+        assertEquals(
+            "Sentinel · Ticket Intake",
+            MailRules.displayName("Shared.sentinel.TicketIntake"),
+        )
+    }
 }

@@ -1493,3 +1493,178 @@ data class AllFolderSearch(
     val failedFolders: List<String>,
     val capped: Boolean,
 )
+
+/**
+ * The IDLE watcher (1.3.0): push, for real this time.
+ *
+ * A DEDICATED second connection, owned end-to-end by this class.
+ * It cannot share [MailService]'s store: the engine serializes
+ * every operation on one mutex around one selected folder, and a
+ * blocking IDLE held that mutex would freeze the whole app
+ * behind it. So the watcher connects on its own (same session
+ * properties, same [MailTls] pinning — the posture is identical,
+ * only the socket is separate), opens INBOX read-only, and sits
+ * in `IMAPFolder.idle()`. Dovecot answers IDLE at least every
+ * ~2 minutes even when nothing changes, so each return is also a
+ * liveness proof; on any wake the caller re-reads [inboxState]
+ * and lets [IdleLogic] decide what it means.
+ *
+ * The watcher never writes: the folder is READ_ONLY, the only
+ * fetch is headers for the announcement, and the baseline it
+ * advances lives in the caller's settings store — the same keys
+ * the periodic check and the in-app seen-marker already share.
+ *
+ * [close] from another thread is the stop signal: closing the
+ * store interrupts a blocked idle() at once, and [closed] tells
+ * the loop the exception was a stop, not a failure.
+ */
+class IdleWatcher(
+    private val config: MailConfig,
+) {
+    @Volatile
+    var closed: Boolean = false
+        private set
+
+    private var store: Store? = null
+    private var folder: IMAPFolder? = null
+
+    private fun imapSession(): Session {
+        val props = Properties().apply {
+            put("mail.imap.connectiontimeout", "10000")
+            put("mail.imap.timeout", "30000")
+            if (config.tlsRequired) {
+                put("mail.imap.ssl.enable", "true")
+                put("mail.imap.ssl.socketFactory", MailTls.socketFactory(config))
+                put("mail.imap.ssl.checkserveridentity", "true")
+            } else {
+                put("mail.imap.ssl.enable", "false")
+            }
+        }
+        return Session.getInstance(props)
+    }
+
+    /** Connect and open INBOX read-only. Throws on failure —
+     *  the caller backs off and retries ([IdleLogic.backoffMs]). */
+    fun connect(username: String, password: String) {
+        close()
+        closed = false
+        val fresh = imapSession().getStore("imap")
+        fresh.connect(config.host, config.imapPort, username, password)
+        val inbox = fresh.getFolder("INBOX") as IMAPFolder
+        inbox.open(Folder.READ_ONLY)
+        store = fresh
+        folder = inbox
+    }
+
+    /** (UIDVALIDITY, highest UID) of the watched inbox — the
+     *  same shape [MailService.inboxState] answers. */
+    fun inboxState(): Pair<Long, Long> {
+        val inbox = folder ?: throw IllegalStateException("Watcher is not connected.")
+        val uidFolder = inbox as jakarta.mail.UIDFolder
+        val total = inbox.messageCount
+        val maxUid = if (total == 0) {
+            0L
+        } else {
+            uidFolder.getUID(inbox.getMessage(total))
+        }
+        return Pair(uidFolder.uidValidity, maxUid)
+    }
+
+    /** Block in IDLE until the server speaks (a change, or its
+     *  periodic still-here) or the connection drops. Run on a
+     *  background thread; [close] interrupts it. */
+    fun idleOnce() {
+        val inbox = folder ?: throw IllegalStateException("Watcher is not connected.")
+        inbox.idle()
+    }
+
+    /** Header summaries for UIDs in (fromUidExclusive, maxUid],
+     *  newest first, capped at [cap] — the announcement payload.
+     *  Read-only on the watch connection. */
+    fun fetchNewSummaries(
+        fromUidExclusive: Long,
+        maxUid: Long,
+        cap: Int,
+    ): List<MailSummary> {
+        val inbox = folder ?: throw IllegalStateException("Watcher is not connected.")
+        val uidFolder = inbox as jakarta.mail.UIDFolder
+        val found = uidFolder.getMessagesByUID(fromUidExclusive + 1, maxUid)
+        if (found.isEmpty()) return emptyList()
+        val page = found.takeLast(cap)
+        inbox.fetch(page.toTypedArray(), FetchProfile().apply {
+            add(FetchProfile.Item.ENVELOPE)
+            add(FetchProfile.Item.FLAGS)
+            add(FetchProfile.Item.CONTENT_INFO)
+            add("Message-ID")
+            add("In-Reply-To")
+            add("References")
+        })
+        return page.reversed().map { message ->
+            MailSummary(
+                uid = uidFolder.getUID(message),
+                subject = message.subject ?: "(no subject)",
+                from = formatAddresses(message.from),
+                to = formatAddresses(message.allRecipients),
+                dateText = formatDate(message.receivedDate ?: message.sentDate),
+                unread = !message.isSet(Flags.Flag.SEEN),
+                snippet = "",
+                starred = message.isSet(Flags.Flag.FLAGGED),
+                hasAttachments = runCatching { structureHasAttachments(message) }
+                    .getOrDefault(false),
+                folderName = "INBOX",
+                messageId = runCatching { message.getHeader("Message-ID")?.firstOrNull() }
+                    .getOrNull(),
+                inReplyTo = runCatching { message.getHeader("In-Reply-To")?.firstOrNull() }
+                    .getOrNull(),
+                references = runCatching { message.getHeader("References")?.firstOrNull() }
+                    .getOrNull(),
+            )
+        }
+    }
+
+    // The summary-mapping helpers, duplicated from MailService in
+    // miniature: the watcher is a separate connection by design
+    // and shares no instance state with the engine.
+    private fun structureHasAttachments(message: Message): Boolean =
+        collectParts(message).any { part ->
+            val disp = runCatching { part.disposition }.getOrNull()
+            if (disp != null && disp.equals(Part.ATTACHMENT, ignoreCase = true)) {
+                true
+            } else {
+                val named = runCatching { part.fileName }.getOrNull() != null
+                named && !part.isMimeType("text/plain") && !part.isMimeType("text/html")
+            }
+        }
+
+    private fun collectParts(part: Part): List<Part> {
+        val out = mutableListOf<Part>()
+        fun walk(p: Part) {
+            out += p
+            if (p.isMimeType("multipart/*")) {
+                val mp = p.content as? Multipart ?: return
+                for (i in 0 until mp.count) walk(mp.getBodyPart(i))
+            }
+        }
+        walk(part)
+        return out
+    }
+
+    private fun formatAddresses(addresses: Array<out jakarta.mail.Address>?): String =
+        addresses?.joinToString(", ") { it.toString() } ?: ""
+
+    private fun formatDate(date: Date?): String {
+        if (date == null) return ""
+        return SimpleDateFormat("EEE, MMM d, yyyy h:mm a", Locale.US).format(date)
+    }
+
+    /** Stop: interrupt any blocked idle and drop the connection. */
+    fun close() {
+        closed = true
+        val f = folder
+        folder = null
+        val s = store
+        store = null
+        if (f != null) runCatching { f.close(false) }
+        if (s != null) runCatching { s.close() }
+    }
+}

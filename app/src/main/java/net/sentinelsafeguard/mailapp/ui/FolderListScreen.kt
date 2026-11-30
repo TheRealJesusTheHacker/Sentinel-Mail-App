@@ -1,5 +1,6 @@
 package net.sentinelsafeguard.mailapp.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +54,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,7 +66,9 @@ import net.sentinelsafeguard.mailapp.data.mail.MailRules
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelAmber
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelGreen
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelMuted
+import net.sentinelsafeguard.mailapp.ui.theme.SentinelShapes
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelSurfaceTop
+import net.sentinelsafeguard.mailapp.ui.theme.sentinelGlass
 
 private sealed interface FolderDialog {
     data object Create : FolderDialog
@@ -206,6 +213,41 @@ fun FolderListScreen(
                     val personal = viewModel.folders.filter { !it.shared }
                     val shared = viewModel.folders.filter { it.shared }
                     LazyColumn(Modifier.fillMaxSize()) {
+                        item {
+                            // Identity card (1.3.0, owner
+                            // addendum — everything properly
+                            // labeled): WHOSE mailbox this list
+                            // is, in glass at the top — the
+                            // account address and its server,
+                            // never just a wall of folder names.
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .sentinelGlass(SentinelShapes.medium)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.sentinel_logo),
+                                    contentDescription = stringResource(R.string.logo_description),
+                                    modifier = Modifier.size(40.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        viewModel.account?.address ?: "",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        viewModel.account?.config?.host ?: "",
+                                        color = SentinelMuted,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        }
                         if (viewModel.offline) {
                             item {
                                 Surface(
@@ -422,6 +464,10 @@ private fun FolderRow(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onOpen)
+                // One accessibility node per folder (1.3.0):
+                // label, server path and unread count read as a
+                // single item; the options button keeps its own.
+                .semantics(mergeDescendants = true) {}
                 .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -430,6 +476,17 @@ private fun FolderRow(
                     MailRules.displayName(folder.name, folder.attributes),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (folder.unreadCount > 0) FontWeight.Bold else FontWeight.Normal,
+                )
+                // Identity (1.3.0, owner addendum): the folder's
+                // full server path under its label, always — a
+                // list of folders can never again be a wall of
+                // bare names whose mailbox you have to guess.
+                Text(
+                    folder.name,
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    ),
                 )
                 if (folder.unreadCount > 0) {
                     Text(

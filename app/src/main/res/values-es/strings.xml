@@ -8,7 +8,7 @@
 <resources>
     <string name="app_name">Sentinel Mail</string>
     <string name="notification_channel_new_mail">Correo nuevo</string>
-    <string name="notification_channel_new_mail_desc">Revisa tu buzón según el horario que elijas y anuncia lo que llegó. Revisiones programadas, no notificaciones push.</string>
+    <string name="notification_channel_new_mail_desc">Anuncia el correo nuevo — en cuanto llega con push activado, o cuando una revisión programada lo encuentra.</string>
 
     <!-- common -->
     <string name="try_again">Intentar de nuevo</string>
@@ -33,7 +33,7 @@
 
     <!-- notifications permission explainer -->
     <string name="notify_explainer_title">Entérate cuando llegue correo</string>
-    <string name="notify_explainer_body">Sentinel Mail revisa tu bandeja según el horario que fijes en Ajustes y puede anunciar el correo nuevo. Android necesita tu permiso para mostrar esos anuncios. No se envía nada a ningún sitio — la revisión va de este teléfono a tu servidor de correo.</string>
+    <string name="notify_explainer_body">Sentinel Mail puede anunciar el correo nuevo — en cuanto llega, o según el horario que fijes en Ajustes. Android necesita tu permiso para mostrar esos anuncios. No se envía nada a ningún sitio — la app se comunica de este teléfono con tu servidor de correo.</string>
     <string name="notify_explainer_allow">Permitir notificaciones</string>
     <string name="notify_explainer_not_now">Ahora no</string>
 
@@ -146,7 +146,7 @@
     <string name="settings_notifications">Notificaciones</string>
     <string name="settings_notifications_on">Activadas</string>
     <string name="settings_notifications_off">Desactivadas</string>
-    <string name="settings_notifications_explainer">Anunciar el correo nuevo cuando una revisión programada lo encuentre.</string>
+    <string name="settings_notifications_explainer">Anunciar el correo nuevo — en cuanto llega con push activado, o cuando una revisión programada lo encuentre.</string>
     <string name="settings_permission_missing">Android no ha concedido el permiso de notificaciones, así que los anuncios no pueden mostrarse aunque esto esté activado.</string>
     <string name="settings_permission_grant">Conceder permiso</string>
     <string name="settings_checks">Revisiones de correo nuevo</string>
@@ -208,7 +208,7 @@
 
     <!-- settings prose -->
     <string name="settings_account_line">Conectado directamente a mail.sentinelsafeguard.net (IMAP 993, envío 587). Tu contraseña vive solo en el almacenamiento seguro de este teléfono.</string>
-    <string name="settings_checks_explainer">Sentinel Mail revisa el servidor con un temporizador y te avisa cuando llega correo nuevo. Es una revisión periódica — el correo no se envía al teléfono al instante.</string>
+    <string name="settings_checks_explainer">La revisión programada es el ritmo de respaldo: pregunta al servidor con un temporizador y anuncia lo que llegó desde la última vez. Con push activado, casi todo el correo se anuncia en cuanto llega y este temporizador es la red de seguridad.</string>
     <string name="settings_checks_hour">Cada hora</string>
     <string name="settings_checks_manual_long">Solo manual — revisar al abrir una carpeta</string>
     <string name="settings_lock_line">Bloquear Sentinel Mail</string>
@@ -294,10 +294,34 @@
     <!-- Desktop edition (1.0.0 desktop port): platform-worded copy, both locales. -->
     <string name="lock_body_desktop">Tu correo permanece en el servidor y tu contraseña permanece en el almacenamiento protegido de esta computadora.</string>
     <string name="settings_lock_explainer_desktop">Pedir tu PIN de la app cuando la app vuelva tras unos cinco minutos fuera.</string>
-    <string name="desktop_notifications_body">Esta edición de escritorio no publica notificaciones del sistema. Mientras la app está abierta, el correo nuevo se muestra en los conteos de no leídos de la lista de carpetas; mientras está cerrada, no se revisa nada.</string>
+    <string name="desktop_notifications_body">El correo nuevo publica una notificación del sistema mientras la app está abierta. Mientras está cerrada, no se revisa nada ni se anuncia nada.</string>
     <string name="desktop_checks_note">En el escritorio, las revisiones de correo nuevo y los regresos de pospuestos se ejecutan solo mientras Sentinel Mail está abierto — nada se ejecuta mientras la app está cerrada.</string>
     <string name="about_storage_os">Tu contraseña está protegida por el almacenamiento de claves de este sistema operativo.</string>
     <string name="about_storage_fallback">El almacenamiento de claves del sistema no está disponible en esta máquina — las credenciales se cifran con una clave guardada en un archivo con permisos bloqueados en tu carpeta de configuración.</string>
     <string name="settings_reduce_motion">Reducir el movimiento</string>
     <string name="settings_reduce_motion_body">Reduce las animaciones de la app en esta computadora.</string>
+    <string name="notification_channel_push">Alertas instantáneas de correo</string>
+    <string name="notification_channel_push_desc">El aviso discreto y permanente que se muestra mientras la app escucha el correo nuevo en cuanto llega.</string>
+    <string name="push_ongoing_text">Escuchando correo nuevo</string>
+    <string name="settings_push">Alertas instantáneas (push)</string>
+    <string name="settings_push_explainer">Anunciar el correo en cuanto llega: la app mantiene abierta una conexión con el servidor y se entera del correo nuevo al momento. Consume un poco más de batería; la revisión programada sigue activa como respaldo.</string>
+    <string name="desktop_push_explainer">Mientras la app está abierta, mantiene una conexión con el servidor y se entera del correo nuevo al momento. Desactivado: el ritmo lo marca la revisión por intervalo de abajo.</string>
+    <string name="settings_diagnostics">Diagnóstico</string>
+    <string name="settings_diagnostics_none">No se ha registrado ningún fallo en este dispositivo.</string>
+    <string name="settings_diagnostics_explainer">El último fallo que registró esta app, guardado solo en este dispositivo — nunca se envía nada a ningún sitio. Compártelo solo con alguien de confianza que pueda revisarlo.</string>
+    <string name="settings_diagnostics_share">Compartir informe</string>
+    <string name="settings_diagnostics_save">Guardar informe</string>
+    <string name="settings_diagnostics_clear">Borrar informe</string>
+    <string name="settings_updates">Actualizaciones</string>
+    <string name="settings_updates_never">Aún no se ha comprobado en esta sesión.</string>
+    <string name="settings_updates_available">La versión %1$s está disponible — consíguela en la página de productos.</string>
+    <string name="settings_updates_current">Esta es la versión más reciente que ofrece el sitio.</string>
+    <string name="settings_updates_no_signal">El feed del sitio sigue la edición de Android, así que esta edición consulta la página de productos para su versión más reciente.</string>
+    <string name="settings_updates_failed">La comprobación no pudo llegar al sitio. Inténtalo de nuevo más tarde.</string>
+    <string name="settings_updates_check">Comprobar ahora</string>
+    <string name="settings_updates_checking">Comprobando…</string>
+    <string name="settings_updates_open_products">Abrir la página de productos</string>
+    <string name="read_link_title">Enlace</string>
+    <string name="read_link_open">Abrir enlace</string>
+    <string name="read_link_copy">Copiar la dirección del enlace</string>
 </resources>

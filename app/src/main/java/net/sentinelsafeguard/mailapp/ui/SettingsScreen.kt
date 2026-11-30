@@ -40,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,7 @@ fun SettingsScreen(
 
     var interval by remember { mutableStateOf(settings.checkIntervalMinutes) }
     var lockEnabled by remember { mutableStateOf(settings.appLockEnabled) }
+    val settingsLockLabel = stringResource(R.string.settings_lock_line)
     var hasPin by remember { mutableStateOf(secure.hasPin) }
     var pinDialog by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -282,6 +285,9 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = lockEnabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = settingsLockLabel
+                    },
                     onCheckedChange = { on ->
                         if (on && !secure.hasPin) {
                             // Enabling the lock means setting a PIN
@@ -378,6 +384,67 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
             PlatformExtraSettings()
+            Divider()
+            // Diagnostics (1.3.0): the crash report surface —
+            // platform-rendered (Share on Android, Save on
+            // desktop), local-first, never uploaded.
+            PlatformDiagnosticsSection(viewModel)
+            Divider()
+            // Updates (1.3.0): the in-app check against the
+            // site's versions feed. Checking never downloads or
+            // installs anything — an available update hands off
+            // to the products page.
+            Text(stringResource(R.string.settings_updates), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            val openProducts = rememberOpenExternalUrl()
+            when (val result = viewModel.updateResult) {
+                null -> Text(
+                    stringResource(R.string.settings_updates_never),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                is net.sentinelsafeguard.mailapp.data.UpdateCheck.Result.Available -> Text(
+                    stringResource(
+                        R.string.settings_updates_available,
+                        result.versionName ?: "",
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                net.sentinelsafeguard.mailapp.data.UpdateCheck.Result.Current -> Text(
+                    stringResource(R.string.settings_updates_current),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                net.sentinelsafeguard.mailapp.data.UpdateCheck.Result.NoSignal -> Text(
+                    stringResource(R.string.settings_updates_no_signal),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                is net.sentinelsafeguard.mailapp.data.UpdateCheck.Result.Failed -> Text(
+                    stringResource(R.string.settings_updates_failed),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Row(Modifier.padding(top = 8.dp)) {
+                OutlinedButton(
+                    onClick = { viewModel.checkForUpdates(manual = true) },
+                    enabled = !viewModel.updateChecking,
+                ) {
+                    Text(
+                        stringResource(
+                            if (viewModel.updateChecking) {
+                                R.string.settings_updates_checking
+                            } else {
+                                R.string.settings_updates_check
+                            },
+                        ),
+                    )
+                }
+                TextButton(onClick = {
+                    openProducts(net.sentinelsafeguard.mailapp.data.UpdateCheck.PRODUCTS_PAGE_URL)
+                }) { Text(stringResource(R.string.settings_updates_open_products)) }
+            }
             Spacer(Modifier.height(28.dp))
         }
     }

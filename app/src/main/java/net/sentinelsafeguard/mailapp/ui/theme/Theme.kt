@@ -1,5 +1,7 @@
 package net.sentinelsafeguard.mailapp.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -169,6 +171,42 @@ private val SentinelTypography = Typography(
         letterSpacing = 0.75.sp,
     ),
 )
+
+/**
+ * The premium elevation layer (1.3.0 — the Sovereign quality
+ * bar applied to Mail's own emerald identity): a vertical glass
+ * gradient across the surface tiers with a hairline outline,
+ * for identity cards, the composer identity pill, and the
+ * formatted-mail frame. Depth comes from the gradient + the
+ * hairline, never from shadows or new colors — the palette
+ * above is untouched, and every text pairing on these tiers was
+ * already verified ≥ 4.5:1 in the hunt18 notes.
+ */
+fun sentinelGlassBrush(): androidx.compose.ui.graphics.Brush =
+    androidx.compose.ui.graphics.Brush.verticalGradient(
+        listOf(
+            SentinelSurfaceTop.copy(alpha = 0.85f),
+            SentinelSurfaceLow.copy(alpha = 0.95f),
+        ),
+    )
+
+fun androidx.compose.ui.Modifier.sentinelGlass(
+    shape: androidx.compose.ui.graphics.Shape = SentinelShapes.medium,
+): androidx.compose.ui.Modifier = this
+    .background(brush = sentinelGlassBrush(), shape = shape)
+    .border(1.dp, SentinelOutline.copy(alpha = 0.6f), shape)
+
+/** The spacing scale (1.3.0): one ladder for new surfaces, so
+ *  padding stops being a per-screen guess. Existing screens
+ *  keep their audited paddings; new and elevated surfaces use
+ *  these. */
+object SentinelSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 16.dp
+    val lg = 24.dp
+    val xl = 32.dp
+}
 
 @Composable
 fun SentinelTheme(content: @Composable () -> Unit) {

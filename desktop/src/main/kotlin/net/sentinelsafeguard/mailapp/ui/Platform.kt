@@ -27,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -55,7 +57,9 @@ import net.sentinelsafeguard.mailapp.data.mail.InlineImages
 import net.sentinelsafeguard.mailapp.desktop.DesktopStrings
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelGreen
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelMuted
+import net.sentinelsafeguard.mailapp.ui.theme.SentinelShapes
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelSurfaceTop
+import net.sentinelsafeguard.mailapp.ui.theme.sentinelGlass
 import org.jetbrains.skia.Image as SkiaImage
 
 // ---------------------------------------------------------------------------
@@ -120,11 +124,15 @@ fun rememberHapticTick(): () -> Unit = remember { {} }
 @Composable
 fun rememberPrimaryHaptic(): () -> Unit = remember { {} }
 
+/** The build's real version, from the generated
+ *  [DesktopBuildInfo] — since 1.1.0 nothing in the source
+ *  hardcodes it (through 1.0.3 this seam returned a literal
+ *  "1.0.3" and code 1, free to drift from the shipped package). */
 @Composable
-fun appVersionName(): String = "1.0.3"
+fun appVersionName(): String = net.sentinelsafeguard.mailapp.DesktopBuildInfo.VERSION_NAME
 
 @Composable
-fun appVersionCode(): Int = 1
+fun appVersionCode(): Int = net.sentinelsafeguard.mailapp.DesktopBuildInfo.VERSION_CODE
 
 @Composable
 fun rememberMailViewModel(): MailViewModel {
@@ -134,12 +142,133 @@ fun rememberMailViewModel(): MailViewModel {
             settingsStore = DesktopSettingsStore(),
             cache = DesktopMailCache(),
             onSignOutPlatform = {},
+            crashCapture = net.sentinelsafeguard.mailapp.desktop.DesktopCrash.capture,
+            onNewMailArrived = { summaries ->
+                // Tray notifications (1.1.0): the same notice
+                // shapes the phone posts (NewMailNotice decides),
+                // rendered by the tray Main.kt registered.
+                val tray = net.sentinelsafeguard.mailapp.desktop.DesktopTray.state
+                if (tray != null) {
+                    val strings = stringsFor(java.util.Locale.getDefault())
+                    val notices = net.sentinelsafeguard.mailapp.data.mail.NewMailNotice.notices(
+                        summaries,
+                        net.sentinelsafeguard.mailapp.data.mail.NewMailNotice.Templates(
+                            summaryTitle = { count ->
+                                runCatching {
+                                    String.format(
+                                        strings[R.string.notif_new_many] ?: "%d new messages",
+                                        count,
+                                    )
+                                }.getOrDefault("$count new messages")
+                            },
+                            summaryBody = { from ->
+                                runCatching {
+                                    String.format(strings[R.string.notif_from] ?: "From %s", from)
+                                }.getOrDefault(from)
+                            },
+                        ),
+                    )
+                    for (notice in notices) {
+                        runCatching {
+                            tray.sendNotification(
+                                androidx.compose.ui.window.Notification(
+                                    notice.title,
+                                    notice.body,
+                                    androidx.compose.ui.window.Notification.Type.Info,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            // The versions feed carries Android editions only —
+            // the desktop check honestly reports no signal and
+            // offers the products page (see UpdateCheck).
+            updateVersionCode = null,
         ).also { it.startRunningChecker() }
     }
     DisposableEffect(vm) {
         onDispose { vm.close() }
     }
     return vm
+}
+
+/** Open an http/https/mailto URL in the OS default handler —
+ *  never inside the app. Used by the update hand-off and the
+ *  formatted view's links. */
+@Composable
+fun rememberOpenExternalUrl(): (String) -> Unit {
+    val uriHandler = LocalUriHandler.current
+    return remember(uriHandler) {
+        { url: String ->
+            if (net.sentinelsafeguard.mailapp.data.mail.WebMailLinks.isHandOff(url)) {
+                runCatching { uriHandler.openUri(url) }
+            }
+            Unit
+        }
+    }
+}
+
+/**
+ * The Settings diagnostics surface (1.1.0): the stored crash
+ * report, read-only, with Save (a native save dialog — the
+ * report leaves the machine only through the user's own hand;
+ * saving clears it, per the stated Hermes rule) and Clear.
+ * When nothing is stored, the section says so plainly.
+ */
+@Composable
+fun PlatformDiagnosticsSection(viewModel: MailViewModel) {
+    var report by remember { mutableStateOf(viewModel.crashReport()) }
+    Text(
+        stringResource(R.string.settings_diagnostics),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Spacer(Modifier.height(6.dp))
+    val current = report
+    if (current == null) {
+        Text(
+            stringResource(R.string.settings_diagnostics_none),
+            color = SentinelMuted,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        Text(
+            stringResource(R.string.settings_diagnostics_explainer),
+            color = SentinelMuted,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            current,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = FontFamily.Monospace,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                .padding(10.dp),
+        )
+        Row(Modifier.padding(top = 8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = {
+                val dialog = FileDialog(null as Frame?, "Save crash report", FileDialog.SAVE)
+                dialog.file = "sentinel-mail-crash-report.txt"
+                dialog.isVisible = true
+                val dir = dialog.directory
+                val name = dialog.file
+                if (dir != null && name != null) {
+                    runCatching { File(dir, name).writeText(current) }
+                    // Stated rule: once the hand-off has fired,
+                    // the report has been handed over — clear it.
+                    viewModel.crashReportShared()
+                    report = null
+                }
+            }) { Text(stringResource(R.string.settings_diagnostics_save)) }
+            androidx.compose.material3.TextButton(onClick = {
+                viewModel.clearCrashReport()
+                report = null
+            }) { Text(stringResource(R.string.settings_diagnostics_clear)) }
+        }
+    }
 }
 
 /** Window-focus twin of Android's MainActivity relock law: after
@@ -175,6 +304,7 @@ fun rememberCheckScheduler(): () -> Unit = remember { {} }
  *  when it is not — plus the desktop checks note. */
 @Composable
 fun PlatformExtraSettings() {
+    val reduceMotionLabel = stringResource(R.string.settings_reduce_motion)
     Spacer(Modifier.height(18.dp))
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -194,6 +324,9 @@ fun PlatformExtraSettings() {
         }
         Switch(
             checked = MotionPrefs.enabled,
+            modifier = Modifier.semantics {
+                contentDescription = reduceMotionLabel
+            },
             onCheckedChange = { MotionPrefs.set(it) },
         )
     }
@@ -228,22 +361,84 @@ fun lockExplainerRes(): Int = R.string.settings_lock_explainer_desktop
 fun PlatformNotificationExplainer(viewModel: MailViewModel) {
 }
 
-/** The desktop notifications section states the disposition
- *  plainly: no system notifications on desktop; unread counts
- *  while the app is open are the surfacing. No switch pretends
- *  otherwise. */
+/** The desktop notifications section (1.1.0): REAL switches
+ *  now — the master switch gates the tray notifications the
+ *  while-running IDLE session fires (through 1.0.3 this section
+ *  was an honest note that desktop posted none; the note is
+ *  retired because the implementation exists), and the push
+ *  switch gates the IDLE session itself, with the interval
+ *  poll as the standing fallback. Copy stays precise about the
+ *  boundary: notifications arrive while the app is open. */
 @Composable
 fun PlatformNotificationsSection(viewModel: MailViewModel) {
+    val settings = viewModel.settingsStore
+    var notificationsOn by remember { mutableStateOf(settings.notificationsEnabled) }
+    var pushOn by remember { mutableStateOf(settings.pushEnabled) }
+    val notificationsLabel = stringResource(R.string.settings_notifications)
+    val pushLabel = stringResource(R.string.settings_push)
     Text(
         stringResource(R.string.settings_notifications),
         style = MaterialTheme.typography.titleMedium,
     )
     Spacer(Modifier.height(6.dp))
-    Text(
-        stringResource(R.string.desktop_notifications_body),
-        color = SentinelMuted,
-        style = MaterialTheme.typography.bodyMedium,
-    )
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(
+                    if (notificationsOn) R.string.settings_notifications_on
+                    else R.string.settings_notifications_off,
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                stringResource(R.string.desktop_notifications_body),
+                color = SentinelMuted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Switch(
+            checked = notificationsOn,
+            modifier = Modifier.semantics {
+                contentDescription = notificationsLabel
+            },
+            onCheckedChange = { on ->
+                notificationsOn = on
+                settings.notificationsEnabled = on
+            },
+        )
+    }
+    if (notificationsOn) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.settings_push),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    stringResource(R.string.desktop_push_explainer),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Switch(
+                checked = pushOn,
+                modifier = Modifier.semantics {
+                    contentDescription = pushLabel
+                },
+                onCheckedChange = { on ->
+                    pushOn = on
+                    settings.pushEnabled = on
+                },
+            )
+        }
+    }
 }
 
 /** Desktop unlock is PIN only — no biometric row is rendered. */
@@ -277,7 +472,16 @@ fun FormattedMailView(
     val blocks = remember(html, inlineParts) {
         HtmlBlocks.parse(HtmlSanitizer.sanitize(InlineImages.inlineIntoHtml(html, inlineParts)))
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+    // The glass frame (1.1.0 elevation): the formatted message
+    // sits in a Sentinel glass card, distinct from the header
+    // above it — the desktop twin of the phone's framed WebView.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .sentinelGlass(SentinelShapes.medium)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
         blocks.forEach { block ->
             when (block) {
                 is HtmlBlock.Heading -> {
@@ -385,8 +589,21 @@ fun FormattedMailView(
     }
 }
 
-/** A paragraph with tappable links (the only annotation the
- *  block model emits is "URL"). */
+/**
+ * A paragraph with live links (the only annotation the block
+ * model emits is "URL", and the model styles those spans
+ * emerald + underlined, so a link READS as a link).
+ *
+ * 1.1.0 (owner addendum — "it's not live … and it's super hard
+ * to copy"): a primary click opens the link in the OS handler;
+ * a RIGHT click on a link raises a menu with Open and
+ * "Copy link address" — the copy takes the annotation's HREF,
+ * so it works when the visible text says something else
+ * entirely. Paragraphs without links are plain selectable text:
+ * select-and-copy works on the words themselves. Through 1.0.3
+ * this used ClickableText — clicks opened, but nothing anywhere
+ * could be copied and the text could not even be selected.
+ */
 @Composable
 private fun LinkedText(
     text: androidx.compose.ui.text.AnnotatedString,
@@ -394,12 +611,87 @@ private fun LinkedText(
     color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
 ) {
     val uriHandler = LocalUriHandler.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     if (text.getStringAnnotations("URL", 0, text.length).isEmpty()) {
-        Text(text, style = style, color = color)
-    } else {
-        ClickableText(text, style = style.copy(color = color)) { offset ->
-            text.getStringAnnotations("URL", offset, offset)
-                .firstOrNull()?.let { uriHandler.openUri(it.item) }
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(text, style = style, color = color)
+        }
+        return
+    }
+    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    var menuUrl by remember { mutableStateOf<String?>(null) }
+    var menuOffset by remember { mutableStateOf(androidx.compose.ui.unit.DpOffset.Zero) }
+    Box {
+        Text(
+            text,
+            style = style,
+            color = color,
+            onTextLayout = { layout = it },
+            modifier = Modifier.pointerInput(text) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type !=
+                            androidx.compose.ui.input.pointer.PointerEventType.Press
+                        ) {
+                            continue
+                        }
+                        val press = event.changes.firstOrNull() ?: continue
+                        val result = layout ?: continue
+                        if (press.position.x < 0 || press.position.y < 0) continue
+                        val offset = runCatching {
+                            result.getOffsetForPosition(press.position)
+                        }.getOrNull() ?: continue
+                        val url = text.getStringAnnotations("URL", offset, offset)
+                            .firstOrNull()?.item ?: continue
+                        when {
+                            event.buttons.isSecondaryPressed -> {
+                                menuOffset = androidx.compose.ui.unit.DpOffset(
+                                    press.position.x.toDp(),
+                                    press.position.y.toDp(),
+                                )
+                                menuUrl = url
+                                press.consume()
+                            }
+                            event.buttons.isPrimaryPressed -> {
+                                if (net.sentinelsafeguard.mailapp.data.mail.WebMailLinks
+                                        .isHandOff(url)
+                                ) {
+                                    runCatching { uriHandler.openUri(url) }
+                                }
+                                press.consume()
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        val url = menuUrl
+        if (url != null) {
+            androidx.compose.material3.DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuUrl = null },
+                offset = menuOffset,
+            ) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(R.string.read_link_open)) },
+                    onClick = {
+                        menuUrl = null
+                        if (net.sentinelsafeguard.mailapp.data.mail.WebMailLinks
+                                .isHandOff(url)
+                        ) {
+                            runCatching { uriHandler.openUri(url) }
+                        }
+                    },
+                )
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(R.string.read_link_copy)) },
+                    onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(url))
+                        menuUrl = null
+                    },
+                )
+            }
         }
     }
 }
@@ -477,7 +769,10 @@ private fun fetchImage(src: String): ImageBitmap? = runCatching {
         connectTimeout = 10_000
         readTimeout = 15_000
         instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "SentinelMailDesktop/1.0.3")
+        setRequestProperty(
+            "User-Agent",
+            "SentinelMailDesktop/${net.sentinelsafeguard.mailapp.DesktopBuildInfo.VERSION_NAME}",
+        )
     }
     val bytes = conn.inputStream.use { it.readBytes() }
     if (bytes.size > 10 * 1024 * 1024) {

@@ -75,17 +75,20 @@ import net.sentinelsafeguard.mailapp.ui.theme.SentinelMuted
 import net.sentinelsafeguard.mailapp.ui.theme.SentinelSurfaceTop
 
 /**
- * One open message. The default view is the family's audited
- * plain-text rendering — the text is the mail. "View formatted"
- * (offered only when an HTML part exists) renders that part
- * through [HtmlSanitizer] inside the platform's formatted view
- * (the [FormattedMailView] seam): on Android a locked-down
- * WebView — JavaScript off, no file or content access; on
- * desktop a native Compose rendering of the same sanitized
- * block model, there being no WebView there. Either way remote
- * images stay blocked until the reader taps "Load remote
- * images" for THIS message only. Opening a message marks it
- * read on the server.
+ * One open message. Since 1.3.0 a message WITH an HTML part
+ * opens in the formatted view by default (the owner's word —
+ * through 1.2.4 the default was plain text and every HTML mail
+ * read as flattened text); "View plain text" remains one tap
+ * away, and a text-only message simply has no toggle. The
+ * formatted view renders the HTML part through [HtmlSanitizer]
+ * inside the platform's formatted view (the [FormattedMailView]
+ * seam): on Android a locked-down WebView — JavaScript off, no
+ * file or content access; on desktop a native Compose rendering
+ * of the same sanitized block model, there being no WebView
+ * there. Either way remote images stay blocked until the reader
+ * taps "Load remote images" for THIS message only, and links
+ * open externally — never inside the mail view. Opening a
+ * message marks it read on the server.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,6 +149,14 @@ fun MessageReadScreen(
             message = loaded.message
             fromCache = loaded.fromCache
             savedAtMs = loaded.savedAtMs
+            // Formatted by default (1.3.0, owner addendum —
+            // "everything comes out as plain text"): a message
+            // WITH an HTML part opens in the formatted view; the
+            // toggle still offers plain text, and the formatted
+            // view's posture is unchanged (sanitized, remote
+            // images blocked until asked). Through 1.2.4 the
+            // default was plain text on every message.
+            if (loaded.message.htmlBody != null) formatted = true
             // Per-sender image memory (1.2.0): a remembered
             // sender's remote images load with the message.
             senderAutoLoad = ImagePolicy.shouldAutoLoad(

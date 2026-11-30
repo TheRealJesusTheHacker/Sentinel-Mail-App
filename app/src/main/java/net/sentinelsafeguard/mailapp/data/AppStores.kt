@@ -46,6 +46,11 @@ interface SettingsStoreApi {
     var lastSeenInboxUidValidity: Long
     var notificationsEnabled: Boolean
     var notificationPermissionAsked: Boolean
+    /** IMAP IDLE push (1.3.0): when on (and notifications are on),
+     *  the watcher holds a connection and hears about new mail as
+     *  it arrives. Default ON; the periodic check remains the
+     *  fallback regardless. */
+    var pushEnabled: Boolean
     var undoSendSeconds: Int
     var signaturePersonal: String
     var signatureShared: String

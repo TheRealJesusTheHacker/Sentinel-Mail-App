@@ -55,6 +55,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -260,7 +262,20 @@ fun MessageListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(MailRules.displayName(folder)) },
+                title = {
+                    // Identity (1.3.0, owner addendum): the folder
+                    // label AND whose mailbox it belongs to — the
+                    // account address rides under the folder name
+                    // so a list is never just a bare folder word.
+                    Column {
+                        Text(MailRules.displayName(folder))
+                        Text(
+                            viewModel.account?.address ?: "",
+                            color = SentinelMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -701,6 +716,11 @@ private fun MessageRow(
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.background)
                 .clickable(onClick = onOpen)
+                // One accessibility node per message (1.3.0):
+                // sender, date, subject and snippet read as a
+                // single item in order; the star button inside
+                // keeps its own node and label.
+                .semantics(mergeDescendants = true) {}
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

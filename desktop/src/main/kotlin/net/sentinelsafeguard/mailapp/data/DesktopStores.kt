@@ -458,6 +458,10 @@ class DesktopSettingsStore(
         get() = bool("notification_permission_asked", false)
         set(value) = putStr("notification_permission_asked", if (value) "1" else "0")
 
+    override var pushEnabled: Boolean
+        get() = bool("push_enabled", true)
+        set(value) = putStr("push_enabled", if (value) "1" else "0")
+
     override var undoSendSeconds: Int
         get() = int("undo_send_seconds", 5)
         set(value) = putStr("undo_send_seconds", value.toString())
@@ -491,7 +495,7 @@ class DesktopSettingsStore(
         private val ALL_KEYS = listOf(
             "check_interval_minutes", "app_lock_enabled", "last_seen_inbox_uid",
             "last_seen_inbox_uidvalidity", "notifications_enabled",
-            "notification_permission_asked", "undo_send_seconds",
+            "notification_permission_asked", "push_enabled", "undo_send_seconds",
             "signature_personal", "signature_shared",
             "always_load_image_senders", "recent_searches", "snooze_records",
         )

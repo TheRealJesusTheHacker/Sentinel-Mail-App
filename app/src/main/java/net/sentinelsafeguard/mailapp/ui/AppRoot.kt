@@ -61,6 +61,13 @@ fun AppRoot(
 ) {
     PlatformLifecycleEffects(viewModel)
 
+    // The launch update check (1.3.0): once per process, quiet —
+    // the result surfaces in Settings → Updates; nothing is ever
+    // downloaded or installed by the check itself.
+    LaunchedEffect(Unit) {
+        viewModel.checkForUpdates(manual = false)
+    }
+
     // Captured BEFORE the sign-in/lock early returns below, so a
     // link that launched the app is not lost while the user signs
     // in or unlocks: it is consumed once the mailbox is open.

@@ -117,4 +117,48 @@ class HtmlSanitizerTest {
         assertFalse(out.contains("\" onclick"))
         assertTrue(out.contains("&quot;"))
     }
+
+    // ---- links (1.3.0): live, and only the safe schemes ----
+
+    @Test
+    fun realLinksKeepTheirHref() {
+        // The renderers make these visibly live and copyable;
+        // the sanitizer's part is that the HREF survives intact
+        // even when the visible text says something else.
+        val out = HtmlSanitizer.sanitize(
+            "<p>See <a href=\"https://example.com/report\">our site</a> or " +
+                "<a href=\"mailto:help@example.com\">write us</a>.</p>",
+        )
+        assertTrue(out.contains("href=\"https://example.com/report\""))
+        assertTrue(out.contains("href=\"mailto:help@example.com\""))
+        assertTrue(out.contains("our site"))
+    }
+
+    @Test
+    fun dangerousLinkSchemesLoseTheHrefButKeepTheText() {
+        val out = HtmlSanitizer.sanitize(
+            "<a href=\"javascript:alert(1)\">click</a>" +
+                "<a href=\"data:text/html,<script>x</script>\">here</a>",
+        )
+        assertFalse(out.contains("javascript:"))
+        assertFalse(out.contains("data:text/html"))
+        assertFalse(out.contains("href"))
+        assertTrue(out.contains("click"))
+        assertTrue(out.contains("here"))
+    }
+
+    @Test
+    fun remoteImageSrcSurvivesForTheViewLayerToBlock() {
+        // Blocking remote images is the VIEW layer's job (the
+        // phone's WebView blocks network images; the desktop
+        // renderer shows a placeholder) — the sanitizer keeps
+        // the src so "load images" can honor it per message,
+        // and drops data:text/html masquerading as an image.
+        val out = HtmlSanitizer.sanitize(
+            "<img src=\"https://tracker.example/pixel.png\" alt=\"ad\">" +
+                "<img src=\"data:text/html;base64,PHNjcmlwdD4=\">",
+        )
+        assertTrue(out.contains("src=\"https://tracker.example/pixel.png\""))
+        assertFalse(out.contains("data:text/html"))
+    }
 }

@@ -12,13 +12,16 @@ import net.sentinelsafeguard.mailapp.data.SettingsStore
 import java.util.concurrent.TimeUnit
 
 /**
- * The periodic new-mail check. WorkManager runs it on the user's
- * chosen interval (15 minutes by default — Android's own floor for
- * periodic work); each run diffs the INBOX's highest UID against
- * the last check and notifies for what is genuinely new.
+ * The periodic new-mail check — the FALLBACK rhythm since 1.3.0.
+ * WorkManager runs it on the user's chosen interval (15 minutes
+ * by default — Android's own floor for periodic work); each run
+ * diffs the INBOX's highest UID against the last check and
+ * notifies for what is genuinely new.
  *
- * This is periodic checking. It is never called push anywhere in
- * this app, because it isn't.
+ * Push is a different mechanism (the IDLE foreground service);
+ * this worker is never called push, because it isn't. The two
+ * share the baseline keys, so whichever runs, the same mail is
+ * never announced twice.
  */
 class NewMailWorker(
     context: Context,

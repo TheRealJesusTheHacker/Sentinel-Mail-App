@@ -48,6 +48,24 @@ class MailViewModel(
      * WorkManager check; desktop has no background worker to
      * cancel (its checker is the in-process loop below). */
     private val onSignOutPlatform: () -> Unit = {},
+    /** Crash capture (1.3.0): the platform installs the default
+     * handler itself (Application / main, before anything else
+     * can fail) and hands the same instance here so the root
+     * scope's failures land in the same report store the
+     * Settings diagnostics surface reads. */
+    private val crashCapture: net.sentinelsafeguard.mailapp.data.CrashCapture? = null,
+    /** New-mail announcement hook (1.3.0): fired with the header
+     * summaries whenever the DESKTOP IDLE session sees arrivals.
+     * Desktop's platform layer turns it into tray notifications;
+     * Android passes nothing — its announcements come from the
+     * IDLE foreground service / periodic worker instead, never
+     * both. */
+    private val onNewMailArrived: (List<MailSummary>) -> Unit = {},
+    /** This build's versionCode for the update check — Android's
+     * BuildConfig value. Desktop passes null: the versions feed
+     * carries Android editions only, so the desktop check
+     * honestly reports no signal (see UpdateCheck). */
+    private val updateVersionCode: Long? = null,
 ) {
 
     private val accounts = AccountRepository(secureStore)
@@ -58,11 +76,18 @@ class MailViewModel(
      * Android retains it via MailViewModelHolder, exactly the
      * Academy port's shape. Dispatchers.Main is the Android main
      * dispatcher on the phone and the Swing dispatcher on
-     * desktop; viewModelScope used Main.immediate likewise.) */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+     * desktop; viewModelScope used Main.immediate likewise.)
+     * 1.3.0: the crash capture's coroutine handler rides the
+     * scope, so a root-scope failure is recorded, not vanished. */
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            (crashCapture?.coroutineExceptionHandler()
+                ?: kotlin.coroutines.EmptyCoroutineContext),
+    )
 
     /** Release the scope (holder onCleared / desktop dispose). */
     fun close() {
+        activeWatcher?.close()
         scope.cancel()
     }
 
@@ -178,6 +203,7 @@ class MailViewModel(
     fun signOut() {
         folderRetryJob?.cancel()
         folderRetryJob = null
+        activeWatcher?.close()
         service?.clearCache()
         cache.clearAll()
         accounts.signOut()
@@ -601,53 +627,210 @@ class MailViewModel(
         }
     }
 
-    // ---- desktop running checker (desktop port, 2026-11-13) ----
+    // ---- desktop running checker (desktop port, 2026-11-13;
+    // ---- IDLE-first since 1.1.0) ----
 
     private var runningChecker: Job? = null
 
+    /** The live IDLE watcher, so sign-out / close can interrupt
+     * a blocked idle at once instead of waiting it out. */
+    @Volatile
+    private var activeWatcher: net.sentinelsafeguard.mailapp.data.mail.IdleWatcher? = null
+
     /**
-     * DESKTOP ONLY — never called on Android, where the periodic
-     * WorkManager check owns this job. While the desktop app is
-     * RUNNING, poll on the user's chosen interval: the same
-     * baseline discipline as the worker (first sight and
-     * UIDVALIDITY changes re-baseline silently; nothing here posts
-     * system notifications — new mail surfaces in-app as refreshed
-     * folder unread counts). Due snooze returns ride the same
-     * tick, as they do on the worker. When the app is closed
-     * nothing runs and nothing claims otherwise; a manual-only
-     * interval (0) polls nothing.
+     * DESKTOP ONLY — never called on Android, where the IDLE
+     * foreground service + periodic WorkManager check own this
+     * job. While the desktop app is RUNNING:
+     *
+     * - With push on and notifications on, an [IdleWatcher]
+     *   session holds its own connection and hears about new
+     *   mail as it arrives; arrivals fire [onNewMailArrived]
+     *   (the platform turns them into tray notifications) and
+     *   refresh the folder tree. The baseline discipline is the
+     *   family's one: first sight and UIDVALIDITY changes
+     *   re-baseline silently.
+     * - Otherwise (push off, notifications off, signed out,
+     *   locked, or the watcher dropped), the loop falls back to
+     *   polling on the user's chosen interval, exactly as
+     *   before; due snooze returns ride the poll tick, and also
+     *   run whenever an IDLE session ends.
+     *
+     * When the app is closed nothing runs and nothing claims
+     * otherwise.
      */
     fun startRunningChecker() {
         if (runningChecker != null) return
         runningChecker = scope.launch {
             while (isActive) {
-                val minutes = settingsStore.checkIntervalMinutes
-                delay(if (minutes > 0) minutes * 60_000L else 60_000L)
-                val acc = account ?: continue
-                if (minutes <= 0 || locked) continue
-                runCatching { SnoozeProcessor.processDue(secureStore, settingsStore) }
-                runCatching {
-                    val (validity, maxUid) = requireService()
-                        .inboxState(acc.address, acc.password)
-                    when {
-                        validity != settingsStore.lastSeenInboxUidValidity -> {
+                val acc = account
+                val idleWanted = acc != null && !locked &&
+                    net.sentinelsafeguard.mailapp.data.mail.IdleLogic.shouldRun(
+                        hasAccount = true,
+                        pushEnabled = settingsStore.pushEnabled,
+                        notificationsEnabled = settingsStore.notificationsEnabled,
+                    )
+                if (idleWanted) {
+                    runIdleSession(acc)
+                    runCatching { SnoozeProcessor.processDue(secureStore, settingsStore) }
+                } else {
+                    val minutes = settingsStore.checkIntervalMinutes
+                    delay(if (minutes > 0) minutes * 60_000L else 60_000L)
+                    val current = account ?: continue
+                    if (minutes <= 0 || locked) continue
+                    pollTick(current)
+                }
+            }
+        }
+    }
+
+    /** One interval-poll tick: the pre-IDLE desktop behavior,
+     * unchanged — snooze returns, baseline, quiet tree refresh. */
+    private suspend fun pollTick(acc: MailAccount) {
+        runCatching { SnoozeProcessor.processDue(secureStore, settingsStore) }
+        runCatching {
+            val (validity, maxUid) = requireService()
+                .inboxState(acc.address, acc.password)
+            when {
+                validity != settingsStore.lastSeenInboxUidValidity -> {
+                    settingsStore.lastSeenInboxUidValidity = validity
+                    settingsStore.lastSeenInboxUid = maxUid
+                }
+                maxUid > settingsStore.lastSeenInboxUid -> {
+                    settingsStore.lastSeenInboxUid = maxUid
+                    val fresh = requireService()
+                        .listFolders(acc.address, acc.password)
+                    folders = fresh
+                    offline = false
+                    cache.saveFolders(fresh)
+                }
+            }
+        }
+    }
+
+    /** One IDLE session: connect the watcher, decide on every
+     * wake, block in idle again. Returns when the session should
+     * end (sign-out, lock, settings change, or a dropped
+     * connection after a backoff pause) — the outer loop then
+     * re-evaluates from the top. */
+    private suspend fun runIdleSession(acc: MailAccount) {
+        val watcher = net.sentinelsafeguard.mailapp.data.mail.IdleWatcher(acc.config)
+        activeWatcher = watcher
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                watcher.connect(acc.address, acc.password)
+            }
+            var failures = 0
+            while (scope.isActive && account?.address == acc.address && !locked &&
+                settingsStore.pushEnabled && settingsStore.notificationsEnabled
+            ) {
+                try {
+                    val (validity, maxUid) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        watcher.inboxState()
+                    }
+                    when (val decision = net.sentinelsafeguard.mailapp.data.mail.IdleLogic.decide(
+                        baselineValidity = settingsStore.lastSeenInboxUidValidity,
+                        baselineMaxUid = settingsStore.lastSeenInboxUid,
+                        validity = validity,
+                        maxUid = maxUid,
+                    )) {
+                        is net.sentinelsafeguard.mailapp.data.mail.IdleLogic.Decision.Rebaseline -> {
+                            settingsStore.lastSeenInboxUidValidity = decision.validity
+                            settingsStore.lastSeenInboxUid = decision.maxUid
+                        }
+                        is net.sentinelsafeguard.mailapp.data.mail.IdleLogic.Decision.NewMail -> {
                             settingsStore.lastSeenInboxUidValidity = validity
-                            settingsStore.lastSeenInboxUid = maxUid
+                            settingsStore.lastSeenInboxUid = decision.maxUid
+                            val summaries = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                watcher.fetchNewSummaries(
+                                    decision.fromUidExclusive,
+                                    decision.maxUid,
+                                    net.sentinelsafeguard.mailapp.data.mail.IdleLogic.MAX_FETCH_PER_WAKE,
+                                )
+                            }
+                            if (summaries.isNotEmpty()) {
+                                onNewMailArrived(summaries)
+                                loadFolders()
+                            }
                         }
-                        maxUid > settingsStore.lastSeenInboxUid -> {
-                            settingsStore.lastSeenInboxUid = maxUid
-                            // New mail: refresh the tree quietly so
-                            // unread counts on screen are the
-                            // surfacing (no loading spinner).
-                            val fresh = requireService()
-                                .listFolders(acc.address, acc.password)
-                            folders = fresh
-                            offline = false
-                            cache.saveFolders(fresh)
-                        }
+                        net.sentinelsafeguard.mailapp.data.mail.IdleLogic.Decision.Nothing -> Unit
+                    }
+                    failures = 0
+                    kotlinx.coroutines.withContext(Dispatchers.IO) { watcher.idleOnce() }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures++
+                    delay(
+                        net.sentinelsafeguard.mailapp.data.mail.IdleLogic.backoffMs(failures),
+                    )
+                    // A sick connection is dropped and rebuilt
+                    // once; a second failure ends the session and
+                    // the outer loop decides what happens next.
+                    if (failures >= 2) return
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        watcher.connect(acc.address, acc.password)
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Connect itself failed: pause, then let the outer
+            // loop re-evaluate (it may poll instead).
+            delay(15_000L)
+        } finally {
+            if (activeWatcher === watcher) activeWatcher = null
+            watcher.close()
+        }
+    }
+
+    // ---- crash report + update check (1.3.0) ----
+
+    /** The stored crash report for the Settings diagnostics
+     * surface, if one is waiting. */
+    fun crashReport(): String? = crashCapture?.pendingReport()
+
+    /** The user handed the report over (share/save fired). */
+    fun crashReportShared() {
+        crashCapture?.onShared()
+    }
+
+    /** The user cleared the report from Diagnostics. */
+    fun clearCrashReport() {
+        crashCapture?.clear()
+    }
+
+    var updateResult: net.sentinelsafeguard.mailapp.data.UpdateCheck.Result?
+        by mutableStateOf(null)
+        private set
+
+    var updateChecking: Boolean by mutableStateOf(false)
+        private set
+
+    private var autoUpdateChecked = false
+
+    /**
+     * Check the site's versions feed. The launch check runs once
+     * per process ([manual] = false); the Settings button always
+     * runs. Never downloads, never installs — an Available result
+     * hands the user the products page, nothing more.
+     */
+    fun checkForUpdates(manual: Boolean) {
+        if (updateChecking) return
+        if (!manual && autoUpdateChecked) return
+        autoUpdateChecked = true
+        updateChecking = true
+        scope.launch {
+            updateResult = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    net.sentinelsafeguard.mailapp.data.UpdateCheck.fetch(updateVersionCode)
+                }.getOrElse { e ->
+                    net.sentinelsafeguard.mailapp.data.UpdateCheck.Result.Failed(
+                        e.message ?: "check failed",
+                    )
+                }
+            }
+            updateChecking = false
         }
     }
 

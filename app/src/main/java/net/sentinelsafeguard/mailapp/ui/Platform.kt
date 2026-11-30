@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +39,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
@@ -155,11 +158,107 @@ class MailViewModelHolder(app: Application) : AndroidViewModel(app) {
         secureStore = SecureStore(app),
         settingsStore = SettingsStore(app),
         cache = MailCache(app),
-        onSignOutPlatform = { NewMailWorker.cancel(app) },
+        onSignOutPlatform = {
+            NewMailWorker.cancel(app)
+            net.sentinelsafeguard.mailapp.notify.IdleService.sync(app)
+        },
+        crashCapture = if (net.sentinelsafeguard.mailapp.AppCrashLog.isInstalled) {
+            net.sentinelsafeguard.mailapp.AppCrashLog.capture
+        } else {
+            null
+        },
+        updateVersionCode = BuildConfig.VERSION_CODE.toLong(),
     )
 
     override fun onCleared() {
         vm.close()
+    }
+}
+
+/** Open an http/https/mailto URL in the device's own handler —
+ *  never inside the app. Used by the update hand-off and the
+ *  formatted view's links. */
+@Composable
+fun rememberOpenExternalUrl(): (String) -> Unit {
+    val context = LocalContext.current
+    return remember(context) {
+        { url: String ->
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+            }
+            Unit
+        }
+    }
+}
+
+/**
+ * The Settings diagnostics surface (1.3.0): the stored crash
+ * report, read-only, with Share (the system share sheet — the
+ * report leaves the phone only through the user's own hand;
+ * sharing clears it, per the stated Hermes rule) and Clear.
+ * When nothing is stored, the section says so plainly.
+ */
+@Composable
+fun PlatformDiagnosticsSection(viewModel: MailViewModel) {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf(viewModel.crashReport()) }
+    Text(
+        stringResource(R.string.settings_diagnostics),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Spacer(Modifier.height(6.dp))
+    val current = report
+    if (current == null) {
+        Text(
+            stringResource(R.string.settings_diagnostics_none),
+            color = SentinelMuted,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        Text(
+            stringResource(R.string.settings_diagnostics_explainer),
+            color = SentinelMuted,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            current,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                .padding(10.dp),
+        )
+        Row(Modifier.padding(top = 8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Sentinel Mail crash report")
+                    putExtra(Intent.EXTRA_TEXT, current)
+                }
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(send, null).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                    )
+                }
+                // Stated rule: once the share hand-off has fired,
+                // the report has been handed over — clear it.
+                viewModel.crashReportShared()
+                report = null
+            }) { Text(stringResource(R.string.settings_diagnostics_share)) }
+            androidx.compose.material3.TextButton(onClick = {
+                viewModel.clearCrashReport()
+                report = null
+            }) { Text(stringResource(R.string.settings_diagnostics_clear)) }
+        }
     }
 }
 
@@ -257,16 +356,17 @@ fun PlatformNotificationExplainer(viewModel: MailViewModel) {
 }
 
 /**
- * The Settings notifications section: the master switch plus the
- * standing permission-grant row — verbatim the pre-port block,
- * state included. Desktop's twin states plainly that the desktop
- * edition posts no system notifications instead.
+ * The Settings notifications section: the master switch, the
+ * IDLE push switch (1.3.0), and the standing permission-grant
+ * row. Desktop's twin wires the same two switches to its tray
+ * notifications and its while-running IDLE session.
  */
 @Composable
 fun PlatformNotificationsSection(viewModel: MailViewModel) {
     val context = LocalContext.current
     val settings = viewModel.settingsStore
     var notificationsOn by remember { mutableStateOf(settings.notificationsEnabled) }
+    var pushOn by remember { mutableStateOf(settings.pushEnabled) }
     var permissionGranted by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -281,6 +381,8 @@ fun PlatformNotificationsSection(viewModel: MailViewModel) {
         permissionGranted = granted
         settings.notificationPermissionAsked = true
     }
+    val notificationsLabel = stringResource(R.string.settings_notifications)
+    val pushLabel = stringResource(R.string.settings_push)
     Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.titleMedium)
     Spacer(Modifier.height(6.dp))
     Row(
@@ -303,11 +405,45 @@ fun PlatformNotificationsSection(viewModel: MailViewModel) {
         }
         Switch(
             checked = notificationsOn,
+            modifier = Modifier.semantics {
+                contentDescription = notificationsLabel
+            },
             onCheckedChange = { on ->
                 notificationsOn = on
                 settings.notificationsEnabled = on
+                net.sentinelsafeguard.mailapp.notify.IdleService.sync(context)
             },
         )
+    }
+    if (notificationsOn) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.settings_push),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    stringResource(R.string.settings_push_explainer),
+                    color = SentinelMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Switch(
+                checked = pushOn,
+                modifier = Modifier.semantics {
+                    contentDescription = pushLabel
+                },
+                onCheckedChange = { on ->
+                    pushOn = on
+                    settings.pushEnabled = on
+                    net.sentinelsafeguard.mailapp.notify.IdleService.sync(context)
+                },
+            )
+        }
     }
     if (notificationsOn && !permissionGranted) {
         Spacer(Modifier.height(6.dp))
@@ -428,6 +564,15 @@ fun PlatformBiometricButton(
  * MessageReadScreen in the desktop port; desktop's twin renders
  * the same sanitized model natively in Compose — no WebView
  * exists there.)
+ *
+ * Links (1.3.0, owner addendum — "it's not live … and it's super
+ * hard to copy"): links render emerald AND underlined, so they
+ * read as links. A tap NEVER navigates the cage — the URL hands
+ * off to the device's own handler through
+ * shouldOverrideUrlLoading, so no remote page ever loads inside
+ * the mail view. A long-press on a link raises the link menu
+ * (the URL itself, Open, Copy) — the hit test reports the HREF,
+ * so copying works even when the link text says something else.
  */
 @Composable
 fun FormattedMailView(
@@ -435,6 +580,23 @@ fun FormattedMailView(
     inlineParts: Map<String, InlineImages.Part>,
     loadImages: Boolean,
 ) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var linkMenuUrl by remember { mutableStateOf<String?>(null) }
+    val openUrl = remember(context) {
+        { url: String ->
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+            }
+            Unit
+        }
+    }
+    val openUrlState = rememberUpdatedState(openUrl)
+    val linkMenuState = rememberUpdatedState<(String) -> Unit>({ linkMenuUrl = it })
     val document = remember(html, inlineParts) {
         // The message's own inline images are inlined FIRST (as
         // data: URIs), then the result passes the sanitizer —
@@ -447,7 +609,7 @@ fun FormattedMailView(
           body { background:#060806; color:#E6EDE6; font-family:sans-serif;
                  font-size:15px; line-height:1.5; margin:0; padding:18px;
                  word-wrap:break-word; }
-          a { color:#00E676; }
+          a { color:#00E676; text-decoration: underline; }
           img { max-width:100%; height:auto; }
           table { max-width:100%; }
           pre { white-space:pre-wrap; }
@@ -464,7 +626,49 @@ fun FormattedMailView(
                 settings.databaseEnabled = false
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 settings.setSupportZoom(false)
-                webViewClient = WebViewClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                    ): Boolean {
+                        val url = request?.url?.toString() ?: return true
+                        // Only the schemes the sanitizer lets a
+                        // link carry ever reach a handler.
+                        if (net.sentinelsafeguard.mailapp.data.mail.WebMailLinks
+                                .isHandOff(url)
+                        ) {
+                            openUrlState.value(url)
+                        }
+                        return true
+                    }
+
+                    @Deprecated("Pre-API-24 entry point")
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        url: String?,
+                    ): Boolean {
+                        if (url != null &&
+                            net.sentinelsafeguard.mailapp.data.mail.WebMailLinks
+                                .isHandOff(url)
+                        ) {
+                            openUrlState.value(url)
+                        }
+                        return true
+                    }
+                }
+                setOnLongClickListener {
+                    val hit = hitTestResult
+                    val url = hit.extra
+                    if ((hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) &&
+                        !url.isNullOrBlank()
+                    ) {
+                        linkMenuState.value(url)
+                        true
+                    } else {
+                        false
+                    }
+                }
                 setBackgroundColor(0xFF060806.toInt())
             }
         },
@@ -478,6 +682,35 @@ fun FormattedMailView(
             .height(560.dp)
             .background(MaterialTheme.colorScheme.background),
     )
+    val menuUrl = linkMenuUrl
+    if (menuUrl != null) {
+        AlertDialog(
+            onDismissRequest = { linkMenuUrl = null },
+            title = { Text(stringResource(R.string.read_link_title)) },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(menuUrl, style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(menuUrl))
+                    linkMenuUrl = null
+                }) { Text(stringResource(R.string.read_link_copy)) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        linkMenuUrl = null
+                        openUrl(menuUrl)
+                    }) { Text(stringResource(R.string.read_link_open)) }
+                    TextButton(onClick = { linkMenuUrl = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            },
+        )
+    }
 }
 
 /** Decode image bytes for the in-place attachment preview. */

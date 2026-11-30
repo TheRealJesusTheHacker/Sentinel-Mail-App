@@ -267,6 +267,17 @@ object MailRules {
      * "<Owner> · <purpose>" from the path, e.g.
      * Shared.sentinel.TicketIntake → "Sentinel · Ticket Intake"
      * and Shared.sentinel.INBOX → "Sentinel · Inbox".
+     *
+     * Identity rule (1.3.0, owner addendum — "I see like 20
+     * inboxes and not what inboxes they are"): a role label alone
+     * names a folder only when the folder sits at the top of the
+     * personal namespace. A role folder NESTED under a parent
+     * keeps its parent in the label — INBOX.Work.Archive reads
+     * "Work / Archive", never a second bare "Archive" beside the
+     * top-level one — so two rows on screen can never carry the
+     * same name while being different mailboxes. The folder row
+     * also shows the full server path beneath the label; between
+     * the two, every row says whose and which it is.
      */
     fun displayName(folderName: String, attributes: Set<String> = emptySet()): String {
         val roleLabel = when (roleOf(folderName, attributes)) {
@@ -286,7 +297,12 @@ object MailRules {
                 ?: segments.drop(2).joinToString(" / ") { humanizeSegment(it) }
             return "$owner · $purpose"
         }
-        if (roleLabel != null) return roleLabel
+        if (roleLabel != null) {
+            val segments = segmentsOf(stripPersonalPrefix(folderName))
+            if (segments.size <= 1) return roleLabel
+            return segments.dropLast(1).joinToString(" / ") { humanizeSegment(it) } +
+                " / " + roleLabel
+        }
         return segmentsOf(stripPersonalPrefix(folderName))
             .joinToString(" / ") { humanizeSegment(it) }
     }
