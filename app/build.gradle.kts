@@ -124,8 +124,19 @@ android {
         // keep their parent; every row shows its server path),
         // the emerald premium elevation pass, and the
         // accessibility sweep. Desktop twin: 1.1.0.
-        versionCode = 8
-        versionName = "1.3.0"
+        // 1.3.1 (2026-12-01): the unlock hardening the estate
+        //     audit ordered (E4) — the PIN verifier is Argon2id
+        //     now (Bouncy Castle, RFC 9106 second profile; old
+        //     salted-SHA-256 verifiers migrate on the next
+        //     successful unlock), PIN attempts are throttled
+        //     with escalating persisted lockouts, fingerprint
+        //     unlock is cryptographic (a BIOMETRIC_STRONG
+        //     Keystore wrap whose unwrap is verified before the
+        //     app opens; the device credential no longer unlocks
+        //     the app), and new PINs are at least 6 digits.
+        //     Desktop twin: 1.1.1.
+        versionCode = 9
+        versionName = "1.3.1"
 
         buildConfigField("String", "MAIL_HOST", "\"mail.sentinelsafeguard.net\"")
     }
@@ -236,6 +247,10 @@ dependencies {
     // On-device security: Keystore-backed encrypted storage + biometrics
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("androidx.biometric:biometric:1.1.0")
+    // The PIN verifier's Argon2id (1.3.1): the Aegis-proven
+    // Bouncy Castle provider. Pinned in
+    // gradle/verification-metadata.xml like every dependency.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.77")
 
     // Periodic new-mail checks
     implementation("androidx.work:work-runtime-ktx:2.9.1")

@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,27 @@ fun LockScreen(viewModel: MailViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     val hasPin = viewModel.secureStore.hasPin
     val pinMismatchText = stringResource(R.string.lock_pin_mismatch)
+    // PIN throttling (1.3.1): after repeated failures the store
+    // imposes an escalating lockout; the countdown shows here
+    // and the unlock button stays disabled until it runs out.
+    var retryAfterMs by remember {
+        mutableStateOf(viewModel.secureStore.pinRetryAfterMs())
+    }
+    LaunchedEffect(retryAfterMs) {
+        while (retryAfterMs > 0L) {
+            kotlinx.coroutines.delay(500L)
+            retryAfterMs = viewModel.secureStore.pinRetryAfterMs()
+        }
+    }
+    // After a successful PIN unlock, the platform seam gets one
+    // chance to enrol the biometric wrap (1.3.1) before the app
+    // opens; on desktop — and whenever a wrap already exists or
+    // biometrics are unavailable — it calls back at once.
+    var enrollRequested by remember { mutableStateOf(false) }
+    PlatformBiometricEnroll(enrollRequested) {
+        enrollRequested = false
+        viewModel.unlock()
+    }
 
     Column(
         Modifier
@@ -81,7 +103,16 @@ fun LockScreen(viewModel: MailViewModel) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (error != null) {
+            if (retryAfterMs > 0L) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(
+                        R.string.lock_locked_out,
+                        ((retryAfterMs + 999L) / 1000L).toInt(),
+                    ),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (error != null) {
                 Spacer(Modifier.height(10.dp))
                 Text(error!!, color = MaterialTheme.colorScheme.error)
             }
@@ -89,12 +120,13 @@ fun LockScreen(viewModel: MailViewModel) {
             OutlinedButton(
                 onClick = {
                     if (viewModel.secureStore.checkPin(pin)) {
-                        viewModel.unlock()
+                        enrollRequested = true
                     } else {
-                        error = pinMismatchText
+                        retryAfterMs = viewModel.secureStore.pinRetryAfterMs()
+                        error = if (retryAfterMs > 0L) null else pinMismatchText
                     }
                 },
-                enabled = pin.isNotEmpty(),
+                enabled = pin.isNotEmpty() && retryAfterMs <= 0L,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.lock_unlock_pin)) }
         } else if (error != null) {

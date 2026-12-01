@@ -170,7 +170,7 @@
     <string name="settings_storage_line">%1$s de %2$s en uso en el servidor</string>
     <string name="settings_storage_unlimited">%1$s en uso en el servidor (sin límite reportado)</string>
     <string name="settings_lock">Bloqueo de la app</string>
-    <string name="settings_lock_on">Activado — desbloquea con biometría, credencial del dispositivo o PIN</string>
+    <string name="settings_lock_on">Activado — desbloquea con biometría o PIN</string>
     <string name="settings_lock_off">Desactivado</string>
     <string name="settings_pin_set">Fijar PIN</string>
     <string name="settings_pin_change">Cambiar PIN</string>
@@ -205,6 +205,10 @@
     <string name="lock_biometric_unavailable">La biometría no está disponible en este dispositivo ahora mismo. Usa tu PIN.</string>
     <string name="lock_pin_mismatch">Ese PIN no coincide.</string>
     <string name="lock_use_pin">Usar PIN</string>
+    <string name="lock_locked_out">Demasiados PIN incorrectos — inténtalo de nuevo en %1$d segundos.</string>
+    <string name="lock_biometric_changed">Tu biometría cambió en este dispositivo, así que el desbloqueo con huella se desactivó. Usa tu PIN.</string>
+    <string name="lock_biometric_failed">Esa comprobación de huella no se verificó. Usa tu PIN.</string>
+    <string name="lock_enroll_subtitle">Confirma tu huella para activar el desbloqueo con huella.</string>
 
     <!-- settings prose -->
     <string name="settings_account_line">Conectado directamente a mail.sentinelsafeguard.net (IMAP 993, envío 587). Tu contraseña vive solo en el almacenamiento seguro de este teléfono.</string>
@@ -212,13 +216,13 @@
     <string name="settings_checks_hour">Cada hora</string>
     <string name="settings_checks_manual_long">Solo manual — revisar al abrir una carpeta</string>
     <string name="settings_lock_line">Bloquear Sentinel Mail</string>
-    <string name="settings_lock_explainer">Pedir biometría, el desbloqueo del dispositivo o tu PIN de la app cuando la app vuelva tras unos cinco minutos fuera.</string>
+    <string name="settings_lock_explainer">Pedir biometría o tu PIN de la app cuando la app vuelva tras unos cinco minutos fuera.</string>
     <string name="settings_pin_dialog_title">PIN de la app</string>
-    <string name="settings_pin_explainer">Al menos 4 dígitos. El PIN nunca se guarda — solo una comprobación codificada de él.</string>
+    <string name="settings_pin_explainer">Al menos 6 dígitos. El PIN nunca se guarda — solo una comprobación codificada de él.</string>
     <string name="settings_pin_new">PIN nuevo</string>
     <string name="settings_pin_repeat">Repetir PIN</string>
     <string name="settings_pin_save">Guardar PIN</string>
-    <string name="settings_pin_short">Usa al menos 4 dígitos.</string>
+    <string name="settings_pin_short">Usa al menos 6 dígitos.</string>
     <string name="settings_pin_mismatch">Las dos entradas no coinciden.</string>
     <string name="settings_pin_set_note">PIN fijado. Solo se guarda un verificador codificado — nunca el PIN en sí.</string>
     <string name="settings_pin_removed_note">PIN eliminado.</string>

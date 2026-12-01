@@ -453,6 +453,20 @@ fun PlatformBiometricButton(
 ) {
 }
 
+/** Desktop twin of the Android enrolment seam (1.3.1): the
+ *  desktop lock is PIN only — Compose Desktop has no Windows
+ *  Hello / Touch ID seam, and nothing here pretends otherwise.
+ *  The callback fires at once so the PIN unlock proceeds. */
+@Composable
+fun PlatformBiometricEnroll(
+    requested: Boolean,
+    onDone: () -> Unit,
+) {
+    LaunchedEffect(requested) {
+        if (requested) onDone()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Formatted mail — the native Compose rendering.
 //

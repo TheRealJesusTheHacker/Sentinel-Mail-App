@@ -461,20 +461,28 @@ fun PlatformNotificationsSection(viewModel: MailViewModel) {
 }
 
 /**
- * The lock screen's biometric / device-credential unlock —
- * since 1.2.4 an AUTOMATIC prompt, per the estate standard
- * (the Command App pattern the owner pointed at): when the
- * lock screen appears and the device can authenticate, the
- * system prompt is shown at once. There is no button to
- * press first — the 1.0.0–1.2.3 "Unlock with biometrics"
- * button is gone — and dismissing the prompt leaves the app
- * PIN as the way in. The seam keeps its original name and
- * signature (the desktop twin renders nothing: the desktop
- * lock is PIN only, and no row claims otherwise) and renders
- * nothing here either: it is an effect now, not a control.
- * The decisions live in the pure [BiometricUnlockLogic];
- * this seam only maps BiometricManager onto it and runs
- * the prompt.
+ * The lock screen's biometric unlock — since 1.2.4 an
+ * AUTOMATIC prompt, per the estate standard (the Command App
+ * pattern the owner pointed at): when the lock screen appears
+ * and the device can authenticate, the system prompt is shown
+ * at once. There is no button to press first — the 1.0.0–1.2.3
+ * "Unlock with biometrics" button is gone — and dismissing the
+ * prompt leaves the app PIN as the way in. The seam keeps its
+ * original name and signature (the desktop twin renders
+ * nothing: the desktop lock is PIN only, and no row claims
+ * otherwise) and renders nothing here either: it is an effect
+ * now, not a control.
+ *
+ * Since 1.3.1 the prompt is CRYPTOGRAPHIC (audit E4 M-H2):
+ * BIOMETRIC_STRONG only (the device credential is no longer
+ * an accepted authenticator here), and the prompt carries a
+ * [BiometricKeyVault] decrypt cipher as its CryptoObject —
+ * the app opens only when the authenticated unwrap verifies
+ * against the stored check hash. When no wrap exists yet
+ * there is no prompt: the PIN comes first and enrols the wrap
+ * on success (see [PlatformBiometricEnroll]). The decisions
+ * live in the pure [BiometricUnlockLogic]; this seam only
+ * maps BiometricManager onto it and runs the prompt.
  */
 @Composable
 fun PlatformBiometricButton(
@@ -485,26 +493,35 @@ fun PlatformBiometricButton(
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         val activity = context as? FragmentActivity ?: return@LaunchedEffect
+        val vault = net.sentinelsafeguard.mailapp.data.BiometricKeyVault(
+            context,
+            SecureStore(context),
+        )
         val manager = BiometricManager.from(context)
-        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        } else {
-            BiometricManager.Authenticators.BIOMETRIC_WEAK
-        }
         val availability = if (
-            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+            manager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
         ) {
             BiometricUnlockLogic.Availability.READY
         } else {
             BiometricUnlockLogic.Availability.NOT_READY
         }
-        when (BiometricUnlockLogic.onLockShown(availability, hasPin)) {
+        when (BiometricUnlockLogic.onLockShown(availability, hasPin, vault.wrapReady())) {
             BiometricUnlockLogic.Decision.UNLOCK -> viewModel.unlock()
             BiometricUnlockLogic.Decision.SHOW_UNAVAILABLE ->
                 setError(context.getString(R.string.lock_biometric_unavailable))
             BiometricUnlockLogic.Decision.NOTHING -> Unit
             BiometricUnlockLogic.Decision.SHOW_PROMPT -> {
+                val cipher = vault.unlockCipher()
+                if (cipher == null) {
+                    // The wrap existed but its key is gone or
+                    // invalidated (new biometric enrolled): the
+                    // vault has disabled itself; the PIN is the
+                    // way in and re-enrols on success.
+                    setError(context.getString(R.string.lock_biometric_changed))
+                    return@LaunchedEffect
+                }
                 val prompt = BiometricPrompt(
                     activity,
                     ContextCompat.getMainExecutor(context),
@@ -512,7 +529,14 @@ fun PlatformBiometricButton(
                         override fun onAuthenticationSucceeded(
                             result: BiometricPrompt.AuthenticationResult,
                         ) {
-                            viewModel.unlock()
+                            val authed = result.cryptoObject?.cipher
+                            if (authed != null && vault.verifyUnlock(authed)) {
+                                viewModel.unlock()
+                            } else {
+                                setError(
+                                    context.getString(R.string.lock_biometric_failed),
+                                )
+                            }
                         }
 
                         override fun onAuthenticationError(
@@ -541,16 +565,93 @@ fun PlatformBiometricButton(
                 val info = BiometricPrompt.PromptInfo.Builder()
                     .setTitle(context.getString(R.string.lock_title))
                     .setSubtitle(context.getString(R.string.lock_subtitle))
-                    .setAllowedAuthenticators(authenticators)
-                    .apply {
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                            setNegativeButtonText(context.getString(R.string.lock_use_pin))
-                        }
-                    }
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                    )
+                    .setNegativeButtonText(context.getString(R.string.lock_use_pin))
                     .build()
-                prompt.authenticate(info)
+                prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
             }
         }
+    }
+}
+
+/**
+ * The enrolment half of the 1.3.1 biometric binding: after a
+ * successful PIN unlock, when no wrap exists yet and the
+ * device can authenticate STRONG, show ONE prompt whose
+ * CryptoObject seals the lock secret (see
+ * [BiometricKeyVault.completeEnrollment]). Enrolment is
+ * opportunistic — the PIN is already proven, so every outcome
+ * (sealed, dismissed, unavailable, failed) calls [onDone] and
+ * the unlock proceeds. The desktop twin calls [onDone]
+ * immediately: no biometric prompt exists there.
+ */
+@Composable
+fun PlatformBiometricEnroll(
+    requested: Boolean,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    val doneState = rememberUpdatedState(onDone)
+    LaunchedEffect(requested) {
+        if (!requested) return@LaunchedEffect
+        val finish = { doneState.value() }
+        val activity = context as? FragmentActivity
+        if (activity == null) {
+            finish()
+            return@LaunchedEffect
+        }
+        val vault = net.sentinelsafeguard.mailapp.data.BiometricKeyVault(
+            context,
+            SecureStore(context),
+        )
+        if (vault.wrapReady()) {
+            finish()
+            return@LaunchedEffect
+        }
+        val manager = BiometricManager.from(context)
+        if (manager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG,
+            ) != BiometricManager.BIOMETRIC_SUCCESS
+        ) {
+            finish()
+            return@LaunchedEffect
+        }
+        val cipher = try {
+            vault.enrollmentCipher()
+        } catch (e: Exception) {
+            finish()
+            return@LaunchedEffect
+        }
+        val prompt = BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult,
+                ) {
+                    result.cryptoObject?.cipher?.let { vault.completeEnrollment(it) }
+                    finish()
+                }
+
+                override fun onAuthenticationError(
+                    errorCode: Int,
+                    errString: CharSequence,
+                ) {
+                    finish()
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(context.getString(R.string.lock_title))
+            .setSubtitle(context.getString(R.string.lock_enroll_subtitle))
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG,
+            )
+            .setNegativeButtonText(context.getString(R.string.lock_use_pin))
+            .build()
+        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 }
 

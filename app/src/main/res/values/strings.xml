@@ -171,7 +171,7 @@
     <string name="settings_storage_line">%1$s of %2$s used on the server</string>
     <string name="settings_storage_unlimited">%1$s used on the server (no limit reported)</string>
     <string name="settings_lock">App lock</string>
-    <string name="settings_lock_on">On — unlock with biometrics, device credential, or PIN</string>
+    <string name="settings_lock_on">On — unlock with biometrics or PIN</string>
     <string name="settings_lock_off">Off</string>
     <string name="settings_pin_set">Set PIN</string>
     <string name="settings_pin_change">Change PIN</string>
@@ -206,6 +206,10 @@
     <string name="lock_biometric_unavailable">Biometrics aren\'t available on this device right now. Use your PIN.</string>
     <string name="lock_pin_mismatch">That PIN doesn\'t match.</string>
     <string name="lock_use_pin">Use PIN</string>
+    <string name="lock_locked_out">Too many wrong PINs — try again in %1$d seconds.</string>
+    <string name="lock_biometric_changed">Your biometrics changed on this device, so fingerprint unlock was turned off. Use your PIN.</string>
+    <string name="lock_biometric_failed">That fingerprint check didn\'t verify. Use your PIN.</string>
+    <string name="lock_enroll_subtitle">Confirm your fingerprint to turn on fingerprint unlock.</string>
 
     <!-- settings prose -->
     <string name="settings_account_line">Connected directly to mail.sentinelsafeguard.net (IMAP 993, submission 587). Your password lives only in this phone\'s secure storage.</string>
@@ -213,13 +217,13 @@
     <string name="settings_checks_hour">Every hour</string>
     <string name="settings_checks_manual_long">Manual only — check when you open a folder</string>
     <string name="settings_lock_line">Lock Sentinel Mail</string>
-    <string name="settings_lock_explainer">Ask for biometrics, your device unlock, or your app PIN when the app comes back after about five minutes away.</string>
+    <string name="settings_lock_explainer">Ask for biometrics or your app PIN when the app comes back after about five minutes away.</string>
     <string name="settings_pin_dialog_title">App PIN</string>
-    <string name="settings_pin_explainer">At least 4 digits. The PIN is never stored — only a scrambled check of it.</string>
+    <string name="settings_pin_explainer">At least 6 digits. The PIN is never stored — only a scrambled check of it.</string>
     <string name="settings_pin_new">New PIN</string>
     <string name="settings_pin_repeat">Repeat PIN</string>
     <string name="settings_pin_save">Save PIN</string>
-    <string name="settings_pin_short">Use at least 4 digits.</string>
+    <string name="settings_pin_short">Use at least 6 digits.</string>
     <string name="settings_pin_mismatch">The two entries don\'t match.</string>
     <string name="settings_pin_set_note">PIN set. Only a scrambled verifier is stored — never the PIN itself.</string>
     <string name="settings_pin_removed_note">PIN removed.</string>

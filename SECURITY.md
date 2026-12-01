@@ -28,8 +28,23 @@ a mailbox. Its posture, in plain terms:
 - The mailbox password lives only in Android Keystore-backed
   encrypted storage (`SecureStore`), excluded from cloud backup
   and device transfer by the extraction rules.
-- The app-lock PIN is never stored — only a salted SHA-256
-  verifier of it.
+- The app-lock PIN is never stored — only an Argon2id verifier
+  of it (RFC 9106 second profile, parameters validated before
+  derivation). PIN attempts are throttled: five consecutive
+  failures impose an escalating lockout (30 s, doubling to a
+  15-minute cap) that persists across restarts and refuses even
+  the correct PIN until it expires. Verifiers written by older
+  versions (salted SHA-256) are checked once on the next
+  unlock and rewritten in the new form; new PINs are at least
+  6 digits.
+- Fingerprint unlock on Android is cryptographic, not a UI
+  state: a Keystore key requiring BIOMETRIC_STRONG for every
+  use wraps a random lock secret inside the system prompt, and
+  the app opens only when the unwrapped secret verifies. The
+  key is invalidated when a new biometric is enrolled on the
+  device, which disables the wrap and falls back to the PIN.
+  The desktop lock is PIN only — Compose Desktop has no
+  Windows Hello / Touch ID seam, and no surface claims one.
 - Nothing credential-shaped is ever logged; the R8 rules strip
   debug/verbose log calls from release builds regardless.
 - FLAG_SECURE keeps mail and credentials off screenshots, the
@@ -44,8 +59,10 @@ a mailbox. Its posture, in plain terms:
 
 ## HTML mail
 
-Default rendering is plain text. The optional formatted view
-renders the HTML part only after a whitelist sanitizer rebuild
+Messages with an HTML part render formatted by default (the
+reader can switch any message back to plain text). The
+formatted view renders the HTML part only after a whitelist
+sanitizer rebuild
 (`HtmlSanitizer`, unit-tested): scripts, event handlers, styles,
 frames, forms, and dangerous URL schemes cannot survive it. The
 WebView itself runs with JavaScript disabled, no file/content

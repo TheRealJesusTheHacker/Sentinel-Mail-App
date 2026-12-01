@@ -333,8 +333,13 @@ object DesktopKv {
 }
 
 /** The desktop SecureStoreApi: the account + PIN verifier in the
- *  DesktopKv backend. PIN semantics are Android's exactly: salted
- *  SHA-256 verifier, the PIN itself never stored. */
+ *  DesktopKv backend. PIN semantics are Android's exactly:
+ *  Argon2id verifier ([PinKdf]), throttled ([PinThrottle]), the
+ *  PIN itself never stored; pre-1.3.1 salted SHA-256 verifiers
+ *  migrate on the next successful unlock, as on Android. The
+ *  desktop lock is PIN only — no biometric prompt exists here
+ *  and none is claimed (Compose Desktop has no Hello/Touch ID
+ *  seam). */
 class DesktopSecureStore(
     private val backend: KVBackend = DesktopKv.backend,
 ) : SecureStoreApi {
@@ -363,25 +368,68 @@ class DesktopSecureStore(
         get() = !accountAddress.isNullOrBlank() && !mailPassword.isNullOrBlank()
 
     override fun setPin(pin: String) {
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        backend.put(KEY_PIN_SALT, Base64.getEncoder().encodeToString(salt))
-        backend.put(KEY_PIN_VERIFIER, pinVerifier(pin, salt))
+        backend.put(KEY_PIN_VERIFIER, PinKdf.newVerifier(pin))
+        backend.remove(KEY_PIN_SALT)
+        saveThrottle(PinThrottle.State())
     }
 
     override fun checkPin(pin: String): Boolean {
+        val now = System.currentTimeMillis()
+        val throttle = loadThrottle()
+        if (PinThrottle.isLocked(throttle, now)) return false
+        val verifier = backend.get(KEY_PIN_VERIFIER) ?: return false
+        val ok = if (PinKdf.isV2(verifier)) {
+            PinKdf.verifyV2(pin, verifier)
+        } else {
+            checkLegacyPin(pin, verifier)
+        }
+        saveThrottle(
+            if (ok) PinThrottle.onSuccess(throttle)
+            else PinThrottle.onFailure(throttle, now),
+        )
+        return ok
+    }
+
+    /** A pre-1.3.1 verifier: verify once against the legacy
+     *  salted SHA-256; on success rewrite in v2 form and delete
+     *  the legacy salt. On failure nothing changes. */
+    private fun checkLegacyPin(pin: String, expected: String): Boolean {
         val saltB64 = backend.get(KEY_PIN_SALT) ?: return false
-        val expected = backend.get(KEY_PIN_VERIFIER) ?: return false
         val salt = runCatching { Base64.getDecoder().decode(saltB64) }.getOrNull() ?: return false
-        return MessageDigest.isEqual(
-            pinVerifier(pin, salt).toByteArray(Charsets.UTF_8),
+        val matches = MessageDigest.isEqual(
+            PinKdf.legacyVerifier(pin, salt).toByteArray(Charsets.UTF_8),
             expected.toByteArray(Charsets.UTF_8),
         )
+        if (matches) {
+            backend.put(KEY_PIN_VERIFIER, PinKdf.newVerifier(pin))
+            backend.remove(KEY_PIN_SALT)
+        }
+        return matches
     }
+
+    override fun pinRetryAfterMs(): Long =
+        PinThrottle.retryAfterMs(loadThrottle(), System.currentTimeMillis())
 
     override val hasPin: Boolean get() = backend.get(KEY_PIN_VERIFIER) != null
 
     override fun clearPin() {
-        backend.remove(KEY_PIN_SALT); backend.remove(KEY_PIN_VERIFIER)
+        backend.remove(KEY_PIN_SALT)
+        backend.remove(KEY_PIN_VERIFIER)
+        backend.remove(KEY_PIN_FAIL_COUNT)
+        backend.remove(KEY_PIN_LOCKOUT_LEVEL)
+        backend.remove(KEY_PIN_LOCKOUT_UNTIL)
+    }
+
+    private fun loadThrottle(): PinThrottle.State = PinThrottle.State(
+        failCount = backend.get(KEY_PIN_FAIL_COUNT)?.toIntOrNull() ?: 0,
+        lockoutLevel = backend.get(KEY_PIN_LOCKOUT_LEVEL)?.toIntOrNull() ?: 0,
+        lockoutUntilMs = backend.get(KEY_PIN_LOCKOUT_UNTIL)?.toLongOrNull() ?: 0L,
+    )
+
+    private fun saveThrottle(state: PinThrottle.State) {
+        backend.put(KEY_PIN_FAIL_COUNT, state.failCount.toString())
+        backend.put(KEY_PIN_LOCKOUT_LEVEL, state.lockoutLevel.toString())
+        backend.put(KEY_PIN_LOCKOUT_UNTIL, state.lockoutUntilMs.toString())
     }
 
     override fun clearAll() {
@@ -390,14 +438,6 @@ class DesktopSecureStore(
         // clear() calls run on the same sign-out path (the view
         // model calls both, as on Android).
         for (k in ALL_KEYS) backend.remove(k)
-    }
-
-    private fun pinVerifier(pin: String, salt: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(salt)
-        return Base64.getEncoder().encodeToString(
-            digest.digest(pin.toByteArray(Charsets.UTF_8)),
-        )
     }
 
     private fun putOrRemove(key: String, value: String?) {
@@ -412,9 +452,13 @@ class DesktopSecureStore(
         private const val KEY_SMTP_PORT = "smtp_port"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_VERIFIER = "pin_verifier"
+        private const val KEY_PIN_FAIL_COUNT = "pin_fail_count"
+        private const val KEY_PIN_LOCKOUT_LEVEL = "pin_lockout_level"
+        private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
         private val ALL_KEYS = listOf(
             KEY_ACCOUNT_ADDRESS, KEY_MAIL_PASSWORD, KEY_SERVER_HOST,
             KEY_IMAP_PORT, KEY_SMTP_PORT, KEY_PIN_SALT, KEY_PIN_VERIFIER,
+            KEY_PIN_FAIL_COUNT, KEY_PIN_LOCKOUT_LEVEL, KEY_PIN_LOCKOUT_UNTIL,
         )
     }
 }

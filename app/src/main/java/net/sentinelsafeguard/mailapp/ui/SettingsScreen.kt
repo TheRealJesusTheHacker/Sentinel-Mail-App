@@ -540,7 +540,7 @@ private fun PinDialog(
         confirmButton = {
             TextButton(onClick = {
                 when {
-                    pin.length < 4 -> error = pinShort
+                    pin.length < 6 -> error = pinShort
                     pin != confirm -> error = pinMismatch
                     else -> onSave(pin)
                 }

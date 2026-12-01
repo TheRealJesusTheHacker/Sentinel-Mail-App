@@ -19,8 +19,9 @@ import net.sentinelsafeguard.mailapp.data.mail.MailSummary
 // seam, the snooze processor, the view model, the screens — sees
 // identical semantics on both platforms by construction:
 //  - the single account's address/password + server overrides and
-//    the app-lock PIN verifier (salted SHA-256; the PIN itself is
-//    never stored on any platform) live behind [SecureStoreApi];
+//    the app-lock PIN verifier (Argon2id since 1.3.1, throttled;
+//    the PIN itself is never stored on any platform) live behind
+//    [SecureStoreApi];
 //  - non-secret preferences live behind [SettingsStoreApi];
 //  - the encrypted offline cache lives behind [MailCacheApi].
 // ---------------------------------------------------------------------------
@@ -34,6 +35,11 @@ interface SecureStoreApi {
     val hasAccount: Boolean
     fun setPin(pin: String)
     fun checkPin(pin: String): Boolean
+
+    /** Milliseconds until the PIN can be tried again (0 = now).
+     *  PIN attempts are throttled (1.3.1): repeated failures
+     *  impose escalating lockouts, persisted in the store. */
+    fun pinRetryAfterMs(): Long
     val hasPin: Boolean
     fun clearPin()
     fun clearAll()

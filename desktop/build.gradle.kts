@@ -7,7 +7,7 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Sentinel Mail Desktop 1.1.0 — Compose Multiplatform port of the
+// Sentinel Mail Desktop 1.1.1 — Compose Multiplatform port of the
 // Android app. This module compiles the SHARED sources directly from
 // ../app/src/main/java (the whole mail engine — Eclipse Angus Mail is
 // pure JVM — plus every UI screen) and adds only the desktop platform
@@ -19,14 +19,22 @@ plugins {
 /** The desktop release's own version line (Android's is in
  * app/build.gradle.kts). [desktopVersionCode] is this edition's
  * monotonic build counter — 1.0.3 was 1 — surfaced through the
- * generated DesktopBuildInfo so no source file hardcodes it. */
-val desktopVersionName = "1.1.0"
-val desktopVersionCode = 2
+ * generated DesktopBuildInfo so no source file hardcodes it.
+ * 1.1.1 (2026-12-01): the audit-ordered unlock hardening,
+ * shared with Android 1.3.1 — Argon2id PIN verifier (legacy
+ * verifiers migrate on the next successful unlock), persisted
+ * escalating PIN lockouts, 6-digit minimum for new PINs. The
+ * desktop lock stays PIN only: no biometric prompt exists on
+ * Compose Desktop and none is claimed. */
+val desktopVersionName = "1.1.1"
+val desktopVersionCode = 3
 
 val sharedUiAndData = listOf(
     "config/CertificatePins.kt",
     "config/MailConfig.kt",
     "data/AppStores.kt",
+    "data/PinKdf.kt",
+    "data/PinThrottle.kt",
     "data/AccountRepository.kt",
     "data/CrashCapture.kt",
     "data/UpdateCheck.kt",
@@ -99,6 +107,8 @@ sourceSets {
                 "CrashCaptureTest.kt",
                 "IdleLogicTest.kt",
                 "UpdateCheckTest.kt",
+                "PinKdfTest.kt",
+                "PinThrottleTest.kt",
                 "NewMailNoticeTest.kt",
                 "WebMailLinksTest.kt",
                 "MailRulesTest.kt",
@@ -241,6 +251,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    // The shared PIN verifier's Argon2id (desktop 1.1.1), the
+    // same Bouncy Castle provider as Android. Pinned in
+    // gradle/verification-metadata.xml.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.77")
     // The mail engine: Eclipse Angus Mail (Jakarta Mail 2.0.3) —
     // the same pinned artifacts the Android app ships; pure JVM.
     implementation("org.eclipse.angus:angus-mail:2.0.3")
