@@ -617,4 +617,5 @@ jobs:
           name: first-launch-proof-mail
           path: ${{ runner.temp }}/proof-out
           if-no-files-found: warn
+          retention-days: 14
 
